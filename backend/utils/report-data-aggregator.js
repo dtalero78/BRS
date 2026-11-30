@@ -31,7 +31,14 @@ function buildResponseMap(rawResponses) {
     parsed.forEach(r => {
       const qn = r.questionNumber || r.question_number;
       const rv = r.responseValue !== undefined ? r.responseValue : r.response_value;
-      if (qn != null) map[String(qn)] = rv;
+      if (qn == null) return;
+      // Las preguntas de dos partes (ciudad/departamento, "lleva más de un
+      // año" + número de años) llegan como dos elementos con el mismo número.
+      // Un valor vacío no pisa uno que ya había: antes "Si lleva menos de un
+      // año" quedaba borrado por el número vacío y la antigüedad se perdía.
+      const vacio = rv === undefined || rv === null || rv === '';
+      if (vacio && map[String(qn)] !== undefined) return;
+      map[String(qn)] = rv;
     });
   } else if (typeof parsed === 'object') {
     for (const [k, v] of Object.entries(parsed)) map[String(k)] = v;

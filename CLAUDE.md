@@ -657,6 +657,18 @@ Tres errores en el mismo informe organizacional (eval 419, 331 completados de 49
 - `backend/utils/report-data-aggregator.js` — `canonicalSede()`, `pickSedeLabel()`, `parseYearsValue()`
 - `backend/tests/sede-y-antiguedad.test.js` — los valores reales de la eval 419
 
+### Fichas "terminadas" con preguntas sin contestar, y la barra "Sin respuesta"
+
+Reportado el 2026-11-25 (VATCO, shaddai): 437 evaluados, pero estado civil sumaba 422, tipo de contrato 432, y edad/dependientes/antigüedad 436.
+
+**Causa de fondo: el conteo de "ficha terminada" contaba elementos, no preguntas.** La ficha web guarda las preguntas de dos partes (6 y 10 ciudad/departamento; 11 y 14 "lleva más/menos de un año" + años) como **dos elementos con el mismo número**. `isQuestionnaireComplete()` (`utils/questionnaire-totals.js`) comparaba `responses.length >= 19`, así que una ficha con 16 preguntas contestadas pasaba por terminada. Quien salía a mitad de la ficha quedaba con `completed_at` desde el guardado automático, el menú se la mostraba completa y nunca volvía a contestar lo que faltaba (casi siempre 15-19: departamento, contrato, horas, salario, estado civil). Ahora cuenta **preguntas distintas con valor no vacío**. Verificado contra producción: en 60 días el cambio solo afecta fichas (82 en las dos instancias, todas con preguntas que de verdad faltan); ningún intralaboral/extralaboral/estrés cambia.
+
+**De paso: un vacío borraba la otra parte de la pregunta.** `buildResponseMap()` en `report-data-aggregator.js` se quedaba con el último elemento de cada número: `["Si lleva menos de un año", ""]` terminaba en `""` y la antigüedad se perdía. Ahora un valor vacío no pisa uno que ya había. (Sigue ganando el último valor no vacío: en 6/10 eso es el **departamento**, no la ciudad; no se tocó.)
+
+**En el informe**, cada gráfica sociodemográfica agrega una barra gris **"Sin respuesta"** con quienes no tienen ese dato (`conSinRespuesta()` en `reports.js`), así todas suman el número de fichas de la población evaluada. Incluye también respuestas que no se pudieron clasificar (año de nacimiento ilegible, menor de 18, cargo en texto libre, horas sin número). Un evaluado sin ninguna fila de ficha sigue sin aparecer en ninguna gráfica. Solo se agrega al dibujar: el párrafo de análisis ya dice "reportado por X de N" y calcula sus porcentajes sobre quienes respondieron.
+
+**Datos ya guardados: no hay backfill posible.** Las respuestas que faltan no existen; esas fichas siguen marcadas como terminadas y salen en "Sin respuesta".
+
 ### Lo pre-llenado no es una respuesta
 La ficha del participante llega pre-llenada con lo que cargó el evaluador. Ese dato viene de otro vocabulario (`Bachiller` del default del formulario, `Indefinido` del importador de Excel), así que **una pregunta de opciones solo se pre-llena si el dato importado es una de ellas**; si no, queda en blanco para que la persona la conteste. Antes se pre-llenaba igual: la pantalla no lo mostraba marcado, pero el valor viajaba al guardar y quedaba como si lo hubiera elegido — 39 personas de Manuela Beltrán quedaron con `Bachiller` sin haberlo tocado.
 

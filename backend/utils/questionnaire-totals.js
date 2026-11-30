@@ -28,10 +28,24 @@ function getExpectedTotal(questionnaireType) {
 function isQuestionnaireComplete(questionnaireType, responses) {
   const expected = getExpectedTotal(questionnaireType);
   if (!expected) return false;
-  const count = Array.isArray(responses)
-    ? responses.length
-    : (responses && typeof responses === 'object' ? Object.keys(responses).length : 0);
-  return count >= expected;
+  // Se cuentan PREGUNTAS distintas con respuesta, no elementos. La ficha
+  // guarda las preguntas de dos partes (ciudad/departamento, "más de un año" +
+  // años) como dos elementos con el mismo número: contar elementos daba por
+  // terminada una ficha a la que le faltaban 3 preguntas, y en VATCO
+  // (shaddai, oct-2026) 17 personas quedaron sin estado civil, contrato o
+  // dependientes porque el menú ya les mostraba la ficha completa.
+  const valor = (v) => v !== undefined && v !== null && String(v).trim() !== '';
+  const respondidas = new Set();
+  if (Array.isArray(responses)) {
+    responses.forEach(r => {
+      const qn = r && (r.questionNumber ?? r.question_number);
+      const v = r && (r.responseValue !== undefined ? r.responseValue : r.response_value);
+      if (qn != null && valor(v)) respondidas.add(String(qn));
+    });
+  } else if (responses && typeof responses === 'object') {
+    Object.entries(responses).forEach(([qn, v]) => { if (valor(v)) respondidas.add(String(qn)); });
+  }
+  return respondidas.size >= expected;
 }
 
 module.exports = { getExpectedTotal, isQuestionnaireComplete };

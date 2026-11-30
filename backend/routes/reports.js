@@ -1432,6 +1432,17 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
   );
   doc.moveDown(1);
 
+  // Quien no contestó una pregunta de la ficha va en una barra "Sin respuesta"
+  // en vez de desaparecer: sin ella cada gráfica sumaba distinto (VATCO,
+  // nov-2026: 437 evaluados, estado civil sumaba 422) y se leía como error.
+  // Solo se agrega al DIBUJAR; el análisis de texto ya dice "reportado por X
+  // de N" y calcula sus porcentajes sobre quienes sí respondieron.
+  const conSinRespuesta = (data, dist) => {
+    const respondieron = Object.values(dist || {}).reduce((acc, v) => acc + (Number(v) || 0), 0);
+    const faltan = (demographics.total || 0) - respondieron;
+    return faltan > 0 ? [...data, { label: 'Sin respuesta', value: faltan, color: '#9CA3AF' }] : data;
+  };
+
   // Donut chart: Género
   if (Object.keys(demographics.gender).length > 0) {
     const genderData = Object.entries(demographics.gender).map(([label, value], i) => ({
@@ -1439,7 +1450,7 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
     }));
     const genderCX = m + 100;
     const genderCY = doc.y + 80;
-    drawDonutChart(doc, genderCX, genderCY, 70, 35, genderData, {
+    drawDonutChart(doc, genderCX, genderCY, 70, 35, conSinRespuesta(genderData, demographics.gender), {
       title: 'Participación por Género'
     });
     doc.y = genderCY + 90;
@@ -1454,7 +1465,7 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
     const civilData = Object.entries(demographics.estadoCivil).map(([label, value], i) => ({
       label, value, color: templates.DEMOGRAPHIC_COLORS[i % templates.DEMOGRAPHIC_COLORS.length]
     }));
-    drawBarChart(doc, m, doc.y + 10, pageW, 160, civilData, {
+    drawBarChart(doc, m, doc.y + 10, pageW, 160, conSinRespuesta(civilData, demographics.estadoCivil), {
       title: 'Participación por Estado Civil', showValues: true
     });
     doc.y += 180;
@@ -1469,7 +1480,7 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
     const eduData = Object.entries(demographics.education).map(([label, value], i) => ({
       label, value, color: templates.DEMOGRAPHIC_COLORS[i % templates.DEMOGRAPHIC_COLORS.length]
     }));
-    drawBarChart(doc, m, doc.y + 10, pageW, 160, eduData, {
+    drawBarChart(doc, m, doc.y + 10, pageW, 160, conSinRespuesta(eduData, demographics.education), {
       title: 'Distribución por Nivel de Estudio', showValues: true
     });
     doc.y += 180;
@@ -1484,7 +1495,7 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
     const estratoData = Object.entries(demographics.estrato).sort((a, b) => a[0].localeCompare(b[0])).map(([label, value], i) => ({
       label, value, color: templates.DEMOGRAPHIC_COLORS[i % templates.DEMOGRAPHIC_COLORS.length]
     }));
-    drawBarChart(doc, m, doc.y + 10, pageW, 160, estratoData, {
+    drawBarChart(doc, m, doc.y + 10, pageW, 160, conSinRespuesta(estratoData, demographics.estrato), {
       title: 'Participación por Estrato Socioeconómico', showValues: true
     });
     doc.y += 180;
@@ -1499,7 +1510,7 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
     const ageData = Object.entries(demographics.ageRanges).map(([label, value], i) => ({
       label, value, color: templates.DEMOGRAPHIC_COLORS[i % templates.DEMOGRAPHIC_COLORS.length]
     }));
-    drawBarChart(doc, m, doc.y + 10, pageW, 160, ageData, {
+    drawBarChart(doc, m, doc.y + 10, pageW, 160, conSinRespuesta(ageData, demographics.ageRanges), {
       title: 'Distribución por Rangos de Edad', showValues: true
     });
     doc.y += 180;
@@ -1518,7 +1529,7 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
         label, value: demographics.dependents[label] || 0,
         color: templates.DEMOGRAPHIC_COLORS[i % templates.DEMOGRAPHIC_COLORS.length]
       }));
-    drawBarChart(doc, m, doc.y + 10, pageW, 160, depData, {
+    drawBarChart(doc, m, doc.y + 10, pageW, 160, conSinRespuesta(depData, demographics.dependents), {
       title: 'Personas que dependen económicamente', showValues: true
     });
     doc.y += 180;
@@ -1533,7 +1544,7 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
     const cargoData = Object.entries(demographics.tipoCargo).map(([label, value], i) => ({
       label, value, color: templates.DEMOGRAPHIC_COLORS[i % templates.DEMOGRAPHIC_COLORS.length]
     }));
-    drawBarChart(doc, m, doc.y + 10, pageW, 160, cargoData, {
+    drawBarChart(doc, m, doc.y + 10, pageW, 160, conSinRespuesta(cargoData, demographics.tipoCargo), {
       title: 'Distribución por Tipo de Cargo', showValues: true
     });
     doc.y += 180;
@@ -1549,6 +1560,10 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
       .map(([label, value], i) => ({
         label, value, color: templates.DEMOGRAPHIC_COLORS[i % templates.DEMOGRAPHIC_COLORS.length]
       }));
+    // .slice(0, 10) de arriba puede dejar categorías por fuera: "Sin respuesta"
+    // se calcula contra la distribución completa, no contra lo dibujado.
+    contratoData.splice(contratoData.length, 0,
+      ...conSinRespuesta([], demographics.tipoContrato));
     const contratoH = contratoData.length * 19 + 30;
     if (doc.y + contratoH + 40 > 750) doc.addPage();
     drawHorizontalBarChart(doc, m, doc.y + 18, pageW, contratoData, {
@@ -1565,7 +1580,7 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
     const antData = Object.entries(demographics.antiguedadEmpresa).map(([label, value], i) => ({
       label, value, color: templates.DEMOGRAPHIC_COLORS[i % templates.DEMOGRAPHIC_COLORS.length]
     }));
-    drawBarChart(doc, m, doc.y + 10, pageW, 160, antData, {
+    drawBarChart(doc, m, doc.y + 10, pageW, 160, conSinRespuesta(antData, demographics.antiguedadEmpresa), {
       title: 'Antigüedad en la empresa', showValues: true
     });
     doc.y += 180;
@@ -1580,7 +1595,7 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
     const hData = Object.entries(demographics.horasTrabajo).map(([label, value], i) => ({
       label, value, color: templates.DEMOGRAPHIC_COLORS[i % templates.DEMOGRAPHIC_COLORS.length]
     }));
-    drawBarChart(doc, m, doc.y + 10, pageW, 160, hData, {
+    drawBarChart(doc, m, doc.y + 10, pageW, 160, conSinRespuesta(hData, demographics.horasTrabajo), {
       title: 'Horas diarias de trabajo', showValues: true
     });
     doc.y += 180;
@@ -1607,6 +1622,7 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
         color: '#9CA3AF'
       });
     }
+    topDeps.push(...conSinRespuesta([], demographics.departamento));
     const depChartH = topDeps.length * 19 + 30;
     if (doc.y + depChartH + 40 > 750) doc.addPage();
     drawHorizontalBarChart(doc, m, doc.y + 18, pageW, topDeps, {
