@@ -1022,6 +1022,60 @@ router.delete('/:id', auth, authorize('admin', 'evaluator'), async (req, res) =>
       demographicData = {};
     }
 
+    // Con ?evaluationId solo se quita a la persona de ESA evaluación. Cada fila
+    // de /evaluator/participants es (persona, evaluación), pero el borrado se
+    // llevaba a la persona entera: Petroworks (dic-2026) quitó un duplicado de
+    // "PW 160" y perdió las respuestas que la persona ya tenía en "PW 130".
+    const evaluacionDeLaFila = req.query.evaluationId;
+    if (evaluacionDeLaFila !== undefined) {
+      if (!isValidId(evaluacionDeLaFila)) {
+        return res.status(400).json({ error: 'evaluationId inválido' });
+      }
+      let peQuery = db('participant_evaluations as pe')
+        .join('evaluations as e', 'e.id', 'pe.evaluation_id')
+        .where('pe.participant_id', id)
+        .where('pe.evaluation_id', evaluacionDeLaFila)
+        .select('pe.id');
+      if (req.user.role !== 'admin') {
+        peQuery = peQuery.whereIn('e.company_id', await getOwnedCompanyIds(req.user.userId));
+      }
+      const pe = await peQuery.first();
+      if (!pe) {
+        return res.status(404).json({ error: 'Esta persona no está en esa evaluación' });
+      }
+
+      let quedaSinEvaluaciones = false;
+      await db.transaction(async (trx) => {
+        await trx('responses').where('participant_evaluation_id', pe.id).del();
+        await trx('results').where('participant_evaluation_id', pe.id).del();
+        await trx('participant_evaluations').where('id', pe.id).del();
+        const otras = await trx('participant_evaluations').where('participant_id', id).count('id as n').first();
+        if (Number(otras.n) === 0) {
+          await trx('participants').where('id', id).del();
+          quedaSinEvaluaciones = true;
+        }
+      });
+
+      try {
+        await db('audit_logs').insert({
+          user_id: req.user.userId,
+          action: 'remove_participant_from_evaluation',
+          table_name: 'participant_evaluations',
+          record_id: pe.id,
+          old_values: {
+            participantId: Number(id),
+            name: `${demographicData.firstName || 'N/A'} ${demographicData.lastName || 'N/A'}`,
+            evaluationId: Number(evaluacionDeLaFila),
+            participantDeleted: quedaSinEvaluaciones,
+          }
+        });
+      } catch (auditError) {
+        console.error('Audit log (remove_participant_from_evaluation) failed:', auditError);
+      }
+
+      return res.json({ message: 'Participante quitado de la evaluación', participantDeleted: quedaSinEvaluaciones });
+    }
+
     await db.transaction(async (trx) => {
       // Delete responses first (using participant_evaluation_id)
       await trx('responses')

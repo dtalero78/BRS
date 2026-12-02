@@ -230,7 +230,8 @@ Dimensiones con sufijo `_total` son totales de dominio.
 ### Participantes (`/api/participants`)
 - `GET /` - Listar (filtrado por ownership)
 - `POST /` | `PUT /:id` | `GET /evaluation/:evalId`
-- `DELETE /:id` - Eliminar (admin: cualquiera, evaluador: solo de empresas propias). Cascada: borra responses + results + participant_evaluations.
+- `DELETE /:id?evaluationId=N` - Quita a la persona **solo de esa evaluación** (borra ese PE con sus responses/results); si se queda sin evaluaciones, borra también al participante. Es lo que usa el botón de la tabla.
+- `DELETE /:id` (sin evaluationId) - Borra a la persona entera, de **todas** sus evaluaciones, con cascada. Ningún botón lo usa ya. Reportado el 2026-12-02 (Petroworks): la evaluadora quitó un duplicado de "PW 160" y perdió las respuestas que esa persona tenía en "PW 130"; se recuperaron con un fork PITR. El aviso de confirmación ahora dice si esa asignación ya tiene respuestas.
 - `GET /face-verification-status` - Probe: ¿esta instancia tiene verificación facial? (va ANTES de `/:id`)
 - `GET /:id/face` - Estado del enrolamiento + últimos 10 intentos
 - `POST /:id/reset-face` - Borra la foto de referencia (válvula de escape del modo bloqueante)

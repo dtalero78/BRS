@@ -394,14 +394,25 @@ export default function EvaluatorParticipants() {
     setShowModal(true);
   };
 
-  const handleDelete = async (id: number) => {
-    if (!confirm('¿Estás seguro de que quieres eliminar este participante?')) {
+  // Quita a la persona SOLO de la evaluación de esta fila (el backend con
+  // ?evaluationId no toca sus otras evaluaciones). Si ya respondió algo, el
+  // aviso lo dice: antes era un "¿estás seguro?" genérico y se borraban
+  // respuestas sin que el evaluador lo supiera.
+  const handleDelete = async (participant: Participant) => {
+    const nombre = `${participant.firstName || ''} ${participant.lastName || ''}`.trim() || 'este participante';
+    const evaluacion = participant.evaluationName || 'esta evaluación';
+    const avance = participant.completionPercentage || 0;
+    const mensaje = avance > 0 || participant.status === 'completed' || participant.status === 'in_progress'
+      ? `${nombre} ya tiene respuestas en "${evaluacion}" (${avance}% completado).\n\nSi lo quitas, se BORRAN sus respuestas y resultados de esta evaluación y no se pueden recuperar. Sus otras evaluaciones no se tocan.\n\n¿Quitarlo de todas formas?`
+      : `¿Quitar a ${nombre} de "${evaluacion}"? Sus otras evaluaciones no se tocan.`;
+    if (!confirm(mensaje)) {
       return;
     }
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`/api/participants/${id}`, {
+      const qs = participant.evaluationId ? `?evaluationId=${encodeURIComponent(String(participant.evaluationId))}` : '';
+      const response = await fetch(`/api/participants/${participant.id}${qs}`, {
         method: 'DELETE',
         headers: {
           'Authorization': `Bearer ${token}`
@@ -409,7 +420,7 @@ export default function EvaluatorParticipants() {
       });
 
       if (response.ok) {
-        toast.success('Participante eliminado exitosamente');
+        toast.success('Participante quitado de la evaluación');
         fetchParticipants();
       } else {
         const errorData = await response.json();
@@ -1483,7 +1494,7 @@ export default function EvaluatorParticipants() {
                               <PencilIcon className="h-5 w-5" />
                             </button>
                             <button
-                              onClick={() => handleDelete(participant.id)}
+                              onClick={() => handleDelete(participant)}
                               className="text-red-600 hover:text-red-900"
                               title="Eliminar"
                             >
