@@ -970,6 +970,9 @@ Un falso negativo (mala luz, cámara de gama baja) deja al trabajador varado. En
 - Página de interpretación y recomendaciones
 - Footers con fecha y paginación
 
+### Anexo opcional: preguntas y respuestas (informe individual)
+Pedido 2026-12-14. Casilla "Preguntas y respuestas (anexo confidencial)" en `/evaluator/reports`, **desmarcada por defecto**; el backend solo lo agrega con `includeAnswers: true` explícito. Va al final (unas 5 páginas), con aviso de uso exclusivo del profesional: son datos sensibles (Ley 1581) y reservados (Res. 2646), mucho más expuestos que un nivel de riesgo. Contenido: ficha por nombre de campo (las preguntas de dos partes muestran ambas: "Bogotá / Cundinamarca") y la batería oficial con el número guardado devuelto a su etiqueta ("Siempre"…"Nunca"; estrés con su escala de 4). Las condicionales que no aplicaron no se listan; COPE/ICL/SOFI no entran. `utils/answers-annex.js` + `drawAnswersAnnex()` en `reports.js`.
+
 ### Reporte Organizacional (~22-35 páginas, profesional)
 Basado en formato de referencia `informe.pdf` del Ministerio. Estructura:
 1. **Portada** — Título, nombre empresa, evaluador, ciudad y fecha

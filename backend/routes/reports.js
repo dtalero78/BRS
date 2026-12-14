@@ -5,6 +5,7 @@ const db = require('../config/database');
 const { auth, getOwnedCompanyIds, isSuperAdmin } = require('../middleware/auth');
 const { REQUIRE_PAID_EVALUATION } = require('../config/brand');
 const { analyzeItemRisk } = require('../utils/item-risk-analysis');
+const { buildAnswersAnnex } = require('../utils/answers-annex');
 const { drawPieChart, drawBarChart, drawHorizontalBarChart, drawGroupedBarChart, drawTable, createRiskSeries, drawDonutChart, drawSemicircleGauge, drawSimpleRiskBars, drawStackedRiskBars, measureStackedRiskBars, drawColorCodedRiskTable, drawRiskPrioritizationMatrix, drawSectionBanner, RISK_COLORS, RISK_ORDER, RISK_LABELS, SOFI_ORDER, SOFI_COLORS, SOFI_LABELS } = require('../utils/pdf-charts');
 const { aggregateDemographics, aggregateExtendedDemographics, aggregateResultsByForm, summarizeSofi, getAtRiskDimensions, aggregateStressTypology, buildRiskPrioritizationMatrix, aggregateResultsByArea, aggregateResultsByCargo, buildDemandasPorCargo, resolveFicha, sumCounts } = require('../utils/report-data-aggregator');
 const templates = require('../utils/report-templates');
@@ -16,6 +17,9 @@ const { BRAND_NAME } = require('../config/brand');
 router.post('/individual', auth, async (req, res) => {
   try {
     const { participantEvaluationId } = req.body;
+    // Anexo con cada pregunta y su respuesta. Solo con true explícito: la UI lo
+    // ofrece desmarcado, son datos sensibles de uso exclusivo del profesional.
+    const includeAnswers = req.body.includeAnswers === true;
 
     if (!participantEvaluationId) {
       return res.status(400).json({ error: 'participantEvaluationId es requerido' });
@@ -117,6 +121,15 @@ router.post('/individual', auth, async (req, res) => {
       logoImage: evaluatorRow?.logo_image || null,
     };
 
+    // El anexo se lee ANTES de abrir el PDF: un error de base a mitad del
+    // stream ya no puede responder 500 y dejaría un PDF truncado.
+    const answerAnnex = includeAnswers
+      ? buildAnswersAnnex(await db('responses')
+          .where('participant_evaluation_id', participantEvaluationId)
+          .whereIn('questionnaire_type', ['ficha_datos', 'intralaboral_a', 'intralaboral_b', 'extralaboral', 'estres'])
+          .select('questionnaire_type', 'responses'))
+      : null;
+
     // Generate PDF
     const doc = new PDFDocument({ size: 'A4', margin: 50, bufferPages: true });
 
@@ -130,7 +143,13 @@ router.post('/individual', auth, async (req, res) => {
       resultsByType,
       ficha,
       evaluator,
+      skipFooters: !!answerAnnex,
     });
+
+    if (answerAnnex) {
+      drawAnswersAnnex(doc, answerAnnex);
+      addFooters(doc);
+    }
 
     doc.end();
 
@@ -2453,6 +2472,41 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
 function fmtDate(d) {
   if (!d) return 'N/A';
   try { return new Date(d).toLocaleDateString('es-CO'); } catch { return 'N/A'; }
+}
+
+/**
+ * Anexo del informe individual: preguntas y respuestas de la persona
+ * (utils/answers-annex.js). Va al final, en páginas propias, con el aviso de
+ * confidencialidad arriba.
+ */
+function drawAnswersAnnex(doc, secciones) {
+  const m = doc.page.margins.left;
+  const pageW = doc.page.width - m * 2;
+  doc.addPage();
+  drawSectionBanner(doc, m, doc.y, pageW, 'ANEXO: PREGUNTAS Y RESPUESTAS');
+  doc.y += 40;
+  doc.x = m;
+  doc.fontSize(8.5).fillColor('#92400E').font('Helvetica-Bold')
+    .text('Documento confidencial de uso exclusivo del profesional responsable de la evaluación.', m, doc.y, { width: pageW });
+  doc.font('Helvetica').fillColor('#6B7280')
+    .text('Contiene las respuestas individuales del trabajador, que son datos sensibles (Ley 1581 de 2012) y reservados (Resolución 2646 de 2008). No debe entregarse a la empresa ni a terceros. Las preguntas condicionales que no aplicaron a la persona (atención a clientes, jefatura) no se listan; cualquier otra pregunta sin respuesta aparece como \"Sin respuesta\", y una pregunta con dos respuestas distintas, como \"Doble marcación (anulada)\", igual que en la calificación oficial.', m, doc.y, { width: pageW, align: 'justify' });
+  doc.moveDown(1);
+  if (secciones.length === 0) {
+    doc.fontSize(9).fillColor('#374151').text('No hay respuestas guardadas para esta persona.', m, doc.y, { width: pageW });
+    return;
+  }
+  secciones.forEach(sec => {
+    ensureSpace(doc, 80);
+    doc.x = m;
+    doc.fontSize(10.5).fillColor('#1E40AF').font('Helvetica-Bold').text(sec.titulo, m, doc.y, { width: pageW });
+    doc.moveDown(0.3);
+    const headers = sec.columnas.length === 2
+      ? [{ label: sec.columnas[0], width: 0.45 }, { label: sec.columnas[1], width: 0.55 }]
+      : [{ label: sec.columnas[0], width: 0.07, align: 'center' }, { label: sec.columnas[1], width: 0.71 }, { label: sec.columnas[2], width: 0.22, align: 'center' }];
+    const endY = drawTable(doc, m, doc.y, pageW, headers, sec.filas, { fontSize: 7.5, rowHeight: 14 });
+    doc.y = endY + 14;
+    doc.x = m;
+  });
 }
 
 function addFooters(doc) {

@@ -83,6 +83,9 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
   const [participantQuery, setParticipantQuery] = useState('');
   const [reportType, setReportType] = useState<ReportType>('organizational');
   const [includeCharts, setIncludeCharts] = useState(true);
+  // Anexo con las respuestas una por una: desmarcado por defecto (datos
+  // sensibles, solo para el profesional).
+  const [includeAnswers, setIncludeAnswers] = useState(false);
   const [includeIndividualSummaries, setIncludeIndividualSummaries] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [showOrgModal, setShowOrgModal] = useState(false);
@@ -144,6 +147,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
         body: JSON.stringify({
           participantEvaluationId: selectedParticipant,
           includeCharts,
+          includeAnswers,
           language: 'es'
         })
       });
@@ -330,6 +334,23 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
               </span>
               Gráficos y visualizaciones
             </button>
+
+            {reportType === 'individual' && (
+              <button
+                onClick={() => setIncludeAnswers(!includeAnswers)}
+                title="Anexo con cada pregunta y la respuesta de la persona. Confidencial: solo para el profesional."
+                className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm transition-colors ${
+                  includeAnswers
+                    ? 'border-blue-600 bg-blue-50 text-blue-700'
+                    : 'border-gray-200 text-gray-500 hover:border-gray-300'
+                }`}
+              >
+                <span className={`flex h-4 w-4 items-center justify-center rounded-full ${includeAnswers ? 'bg-blue-600' : 'border border-gray-300'}`}>
+                  {includeAnswers && <Check className="h-2.5 w-2.5 text-white" strokeWidth={4} />}
+                </span>
+                Preguntas y respuestas (anexo confidencial)
+              </button>
+            )}
 
             {reportType === 'organizational' && (
               <button
