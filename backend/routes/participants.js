@@ -10,6 +10,7 @@ const multer = require('multer');
 const XLSX = require('xlsx');
 const whatsappSender = require('../services/whatsapp-sender');
 const { REQUIRE_PAID_EVALUATION } = require('../config/brand');
+const { calcularTiempos } = require('../utils/battery-timing');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -352,7 +353,8 @@ router.get('/', auth, async (req, res) => {
 
       // Calcular progreso real basado en cuestionarios completados
       let completionPercentage = 0;
-      
+      let tiempos = calcularTiempos({}, []);
+
       if (p.evaluation_id) {
         // Obtener el participant_evaluation_id
         const participantEvaluation = await db('participant_evaluations')
@@ -366,7 +368,11 @@ router.get('/', auth, async (req, res) => {
           // Obtener respuestas completadas
           const responses = await db('responses')
             .where('participant_evaluation_id', participantEvaluation.id)
-            .select('questionnaire_type');
+            .select('questionnaire_type', 'created_at', 'completed_at');
+          tiempos = calcularTiempos(
+            { consentAcceptedAt: p.consent_accepted_at, completedAt: p.completed_at },
+            responses
+          );
 
           const formType = demographicData.formType || 'A';
           const requiredTypes = formType === 'A'
@@ -421,6 +427,9 @@ router.get('/', auth, async (req, res) => {
         consentAcceptedAt: p.consent_accepted_at || null,
         consentDeclinedAt: p.consent_declined_at || null,
         socializationCompletedAt: p.socialization_completed_at || null,
+        // Tiempos de la batería (utils/battery-timing.js); null si no se pueden
+        // medir (carga por foto/Excel, o batería sin terminar).
+        tiempos,
         evaluationUrl: p.access_token ? `${getBaseUrl(req)}/participant/evaluation/${p.access_token}` : null
       };
     }));

@@ -462,6 +462,14 @@ Lo decide el **prefijo de la llave pública**: `pub_test_` → `https://sandbox.
 - `frontend/pages/evaluator/payments.tsx`, `payments/result.tsx`, `components/PaymentShared.tsx`
 - `frontend/pages/evaluator/dashboard.tsx` (opción G "Pagos" con "N por pagar"), `evaluations.tsx` (insignia por evaluación), `participants.tsx` (insignia "Sin pagar" en completadas)
 
+## TIEMPO QUE TARDÓ CADA PERSONA EN LA BATERÍA (Excel de Participantes)
+
+Pedido de Manuela Beltrán (2026-12-14). El Excel de `/evaluator/participants` agrega: hora en que **autorizó** participar, **tiempo total** (de autorizar a completar la batería, en minutos), **tiempo respondiendo** (suma, por cuestionario oficial, de su primer guardado a su cierre) y los minutos de ficha, intralaboral, extralaboral y estrés. Lo calcula `calcularTiempos()` en `backend/utils/battery-timing.js` y viaja en `GET /api/participants` como `tiempos`.
+
+- **Las dos medidas dicen cosas distintas.** El total incluye pausas: en VATCO 145 de 437 personas tardaron más de un día entre autorizar y terminar. El tiempo respondiendo es el útil (mediana VATCO 22 min, Manuela Beltrán 18 min). Aun así suma la pausa de quien deja un cuestionario a medias y lo retoma.
+- **No se mide** (casillas vacías) lo cargado por foto o Excel: no pasa por el consentimiento y cada cuestionario se guarda de golpe. Señales: sin `consent_accepted_at`, o algún cuestionario cerrado en menos de 10 s. COPE, ICL y SOFI no suman.
+- De paso, las fechas del Excel salen en **hora local** del evaluador; antes salían en UTC (5 horas corridas).
+
 ## ENVÍO MASIVO DE WHATSAPP: NORMALIZACIÓN DE CELULAR Y REINTENTOS DE RED
 
 `normalizarCelular()` en `backend/services/whatsapp-sender.js` convierte el campo libre `demographic_data.phone` (viene de Excels de cliente, con formatos variados) a E.164 colombiano antes de pedirle a Twilio que mande la plantilla.

@@ -76,6 +76,12 @@ interface Participant {
   consentAcceptedAt?: string | null;
   consentDeclinedAt?: string | null;
   socializationCompletedAt?: string | null;
+  tiempos?: {
+    medible: boolean;
+    totalMin: number | null;
+    respondiendoMin: number | null;
+    porCuestionario: { ficha?: number | null; intralaboral?: number | null; extralaboral?: number | null; estres?: number | null };
+  };
   email?: string;
   companyName?: string;
   // 'assigned' es el estado real en participant_evaluations (el mayoritario);
@@ -585,12 +591,15 @@ export default function EvaluatorParticipants() {
       : s === 'declined' ? 'No autorizó'
       : (s || '');
 
-    const fmtDate = (d?: string) => {
+    // Hora local del evaluador (Colombia), no UTC: antes salía 5 horas corrida
+    // y con las columnas de tiempos eso confunde ("autorizó a las 21:00").
+    const fmtDate = (d?: string | null) => {
       if (!d) return '';
       const dt = new Date(d);
       if (isNaN(dt.getTime())) return '';
-      return dt.toISOString().slice(0, 19).replace('T', ' ');
+      return dt.toLocaleString('sv-SE').slice(0, 19);
     };
+    const fmtMin = (v?: number | null) => (v == null ? '' : String(v).replace('.', ','));
 
     const headers = [
       'Empresa', 'Evaluación',
@@ -610,6 +619,10 @@ export default function EvaluatorParticipants() {
     // demás la columna saldría vacía en todas las filas.
     const conSocializacion = exportable.some(p => p.socializationCompletedAt);
     if (conSocializacion) headers.push('Socialización vista en');
+    headers.push(
+      'Autorizó participar en', 'Tiempo total (min, de autorizar a terminar)', 'Tiempo respondiendo (min)',
+      'Ficha (min)', 'Intralaboral (min)', 'Extralaboral (min)', 'Estrés (min)'
+    );
 
     const rows = exportable.map(p => [
       p.companyName || '',
@@ -639,6 +652,14 @@ export default function EvaluatorParticipants() {
       fmtDate(p.completedAt),
       p.evaluationUrl || '',
       ...(conSocializacion ? [fmtDate(p.socializationCompletedAt || undefined)] : []),
+      // Tiempos: vacíos si la batería se cargó por foto/Excel o no está terminada.
+      fmtDate(p.consentAcceptedAt),
+      fmtMin(p.tiempos?.totalMin),
+      fmtMin(p.tiempos?.respondiendoMin),
+      fmtMin(p.tiempos?.porCuestionario?.ficha),
+      fmtMin(p.tiempos?.porCuestionario?.intralaboral),
+      fmtMin(p.tiempos?.porCuestionario?.extralaboral),
+      fmtMin(p.tiempos?.porCuestionario?.estres),
     ]);
 
     // .xls real (BIFF8), no CSV: Excel abre el CSV con el separador del sistema y
