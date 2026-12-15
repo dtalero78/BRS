@@ -98,7 +98,19 @@ interface Evaluation {
   id: string;
   name: string;
   status: string;
+  endDate?: string | null;
 }
+
+// "Campaña finalizada" = su fecha de cierre ya pasó (el mismo día del cierre
+// todavía cuenta como en curso). Ninguna evaluación se marca 'completed' en la
+// práctica —no hay botón para cerrarla—, así que la fecha es el dato que hay.
+// Sin fecha de cierre, en curso. Pedido Shaddai, dic-2026.
+const campanaFinalizada = (e: Evaluation) => {
+  if (!e.endDate) return false;
+  const fin = String(e.endDate).slice(0, 10);
+  const hoy = new Date().toLocaleDateString('sv-SE');
+  return /^\d{4}-\d{2}-\d{2}$/.test(fin) && fin < hoy;
+};
 
 // Un participante puede estar asignado a mas de una evaluacion, asi que su id
 // NO identifica la fila: la pareja (participante, evaluacion) si. Usarlo como
@@ -1218,10 +1230,17 @@ export default function EvaluatorParticipants() {
                 className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
               >
                 <option value="all">Todas las evaluaciones</option>
-                {evaluations.map(evaluation => (
-                  <option key={evaluation.id} value={evaluation.id}>
-                    {evaluation.name}
-                  </option>
+                {[
+                  { label: 'Campaña en curso', items: evaluations.filter(e => !campanaFinalizada(e)) },
+                  { label: 'Campaña finalizada', items: evaluations.filter(e => campanaFinalizada(e)) },
+                ].filter(g => g.items.length > 0).map(g => (
+                  <optgroup key={g.label} label={g.label}>
+                    {g.items.map(evaluation => (
+                      <option key={evaluation.id} value={evaluation.id}>
+                        {evaluation.name}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </div>
