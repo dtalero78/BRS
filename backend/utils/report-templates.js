@@ -253,17 +253,27 @@ const INTERVENTION_PLAN_TITLES = {
 // ============================================================
 // MARCO LEGAL (reference table of applicable regulations)
 // ============================================================
+// Actualizado dic-2026 a pedido de una consultora: las Resoluciones 652 y
+// 1356 de 2012 las derogó la 3461 de 2025; el Decreto 1832 de 1994 lo
+// reemplazó el 1477 de 2014; la Resolución 2404 de 2019 la derogó la 2764
+// de 2022. Verificado contra los normogramas oficiales antes de cambiarlo.
 const MARCO_LEGAL_ROWS = [
   ['Ley 1010 de 2006', 'Medidas para prevenir, corregir y sancionar el acoso laboral y otros hostigamientos en el marco de las relaciones de trabajo.'],
   ['Ley 100 de 1993', 'Sistema de Seguridad Social Integral (Art. 83 y 84).'],
   ['Ley 1562 de 2012', 'Modifica el Sistema de Riesgos Laborales y dicta disposiciones en materia de salud ocupacional.'],
-  ['Ley 1616 de 2013', 'Ley de Salud Mental y otras disposiciones.'],
+  ['Ley 1566 de 2012', 'Atención integral a personas que consumen sustancias psicoactivas.'],
+  ['Ley 1616 de 2013', 'Ley de Salud Mental y otras disposiciones (modificada por la Ley 2460 de 2025).'],
+  ['Ley 2191 de 2022', 'Regula el derecho a la desconexión laboral.'],
+  ['Ley 2209 de 2022', 'Modifica el término de prescripción de las acciones derivadas del acoso laboral.'],
+  ['Ley 2365 de 2024', 'Prevención, protección y atención del acoso sexual en el ámbito laboral.'],
+  ['Ley 2460 de 2025', 'Modifica la Ley 1616 de 2013 y fortalece las disposiciones sobre prevención de trastornos mentales y promoción de la salud mental.'],
+  ['Ley 2466 de 2025', 'Reforma laboral; incluye disposiciones sobre violencia y acoso en el mundo del trabajo.'],
   ['Resolución 2646 de 2008', 'Disposiciones y responsabilidades para la identificación, evaluación, prevención, intervención y monitoreo permanente de la exposición a factores de riesgo psicosocial y la determinación del origen de las patologías causadas por el estrés ocupacional.'],
-  ['Resolución 652 y 1356 de 2012', 'Conformación y funcionamiento del Comité de Convivencia Laboral en entidades públicas y privadas.'],
-  ['Resolución 2404 de 2019', 'Adopta la Batería de Instrumentos para la Evaluación de Factores de Riesgo Psicosocial y la Guía Técnica General.'],
-  ['Resolución 2764 de 2022', 'Actualiza la Batería de Instrumentos y establece los aspectos técnicos necesarios para su aplicación.'],
+  ['Resolución 2764 de 2022', 'Adopta la Batería de Instrumentos para la Evaluación de Factores de Riesgo Psicosocial, la Guía Técnica General y sus protocolos como referentes técnicos obligatorios (deroga la Resolución 2404 de 2019).'],
+  ['Resolución 3461 de 2025', 'Nuevos lineamientos para la conformación y funcionamiento del Comité de Convivencia Laboral (deroga las Resoluciones 652 y 1356 de 2012).'],
   ['Decreto 1072 de 2015', 'Decreto Único Reglamentario del Sector Trabajo — implementación del Sistema de Gestión de Seguridad y Salud en el Trabajo (SG-SST).'],
-  ['Decreto 1832 de 1994', 'Adopta la Tabla de Enfermedades Profesionales (incluye patologías causadas por estrés en el trabajo).'],
+  ['Decreto 1477 de 2014', 'Expide la Tabla de Enfermedades Laborales, incluidas las patologías asociadas al estrés en el trabajo (modificado por el Decreto 676 de 2020).'],
+  ['Decreto 728 de 2025', 'Acciones de promoción de la salud mental y prevención de problemas y trastornos mentales y del consumo de sustancias psicoactivas en el ámbito laboral.'],
   ['Decreto 614 de 1984', 'Bases para la organización y administración de la salud ocupacional en el país.']
 ];
 
@@ -559,15 +569,19 @@ function writeMarcoReferencial(doc, pageW) {
 
   bullet('La Resolución 1016 de 1989 indica el sentido de los programas importantes de salud ocupacional. El empleador debe desarrollar un programa de salud ocupacional que incluya la organización, ejecución y evaluación de las actividades de medicina preventiva, medicina del trabajo, higiene industrial y seguridad industrial.');
 
-  bullet('Con la reforma a la Seguridad Social y el nuevo Sistema General de Riesgos Profesionales, el Ministerio de Trabajo y Seguridad Social expidió el decreto 1832 de agosto de 1994, con la tabla de enfermedades profesionales incluyendo las patologías causadas por estrés en el trabajo.');
+  bullet('Con la reforma a la Seguridad Social y el nuevo Sistema General de Riesgos Profesionales, el Ministerio de Trabajo y Seguridad Social expidió el Decreto 1832 de agosto de 1994, con la tabla de enfermedades profesionales incluyendo las patologías causadas por estrés en el trabajo. Esa tabla fue reemplazada por el Decreto 1477 de 2014, que expide la Tabla de Enfermedades Laborales, modificado por el Decreto 676 de 2020.');
 
   bullet('En Julio 17 de 2008 se expide la Resolución número 002646, por la cual se establecen disposiciones y se definen responsabilidades para la identificación, evaluación, prevención, intervención y monitoreo permanente de la exposición a factores de riesgo psicosocial en el trabajo y la determinación del origen de las patologías causadas por estrés ocupacional.');
 
   bullet('En el año 2010, el Ministerio de la Protección Social contrató con la Pontificia Universidad Javeriana un estudio de investigación para la realización de una Batería válida y confiable para evaluar los factores de riesgo psicosocial en trabajadores del territorio colombiano.');
 
-  bullet('El 23 de julio de 2019 el Ministerio del Trabajo expide la Resolución 2404 por la cual se adopta la Batería de Instrumentos para la Evaluación de Factores de Riesgo Psicosocial, la Guía Técnica General para la promoción, prevención e intervención de los factores psicosociales.');
+  bullet('El 23 de julio de 2019 el Ministerio del Trabajo expide la Resolución 2404 por la cual se adopta la Batería de Instrumentos para la Evaluación de Factores de Riesgo Psicosocial, la Guía Técnica General para la promoción, prevención e intervención de los factores psicosociales. Esta resolución fue derogada por la Resolución 2764 de 2022.');
 
-  bullet('El 13 de julio de 2022 el Ministerio del Trabajo expide la Resolución 2764 por la cual se actualiza la Batería de Instrumentos para la Evaluación de Factores de Riesgo Psicosocial y se establecen los aspectos técnicos necesarios para su aplicación.');
+  bullet('El 18 de julio de 2022 el Ministerio del Trabajo expide la Resolución 2764 por la cual se actualiza la Batería de Instrumentos para la Evaluación de Factores de Riesgo Psicosocial y se establecen los aspectos técnicos necesarios para su aplicación.');
+
+  bullet('El 1 de septiembre de 2025 el Ministerio del Trabajo expide la Resolución 3461, que establece los nuevos lineamientos para la conformación y funcionamiento del Comité de Convivencia Laboral y deroga las Resoluciones 652 y 1356 de 2012.');
+
+  bullet('En 2025 se expiden además el Decreto 728, sobre promoción de la salud mental y prevención del consumo de sustancias psicoactivas en el ámbito laboral, y las Leyes 2460 (que fortalece la Ley 1616 de 2013 de salud mental) y 2466 (reforma laboral, con disposiciones sobre violencia y acoso en el trabajo).');
 }
 
 function writeMarcoTeorico(doc, pageW) {
