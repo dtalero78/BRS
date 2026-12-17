@@ -1042,6 +1042,47 @@ function generateFormGeneralAnalysis(factor, overallCounts, formLabel) {
   return `El resultado global del factor de riesgo psicosocial intralaboral${suffix} se ubica en un nivel de riesgo bajo, lo que refleja un entorno laboral favorable. Se recomienda mantener las condiciones que sostienen este resultado.`;
 }
 
+/**
+ * Resumen de las dimensiones de un grupo (centro de costo, sede): cuáles piden
+ * atención y cuáles son factores protectores. Usa el mismo criterio que el resto
+ * del informe (classifyGroupRisk): riesgo = alto + muy alto ≥ 40%; protector =
+ * tier favorable con sin riesgo + bajo ≥ 60%.
+ * @param {string} nombre - nombre del grupo, tal como sale en el título
+ * @param {Array<{key: string, counts: object}>} dims - dimensiones intra y extra
+ * @returns {string|null}
+ */
+function generateGroupDimensionsSummary(nombre, dims = []) {
+  const evaluadas = dims
+    .map(d => ({ key: d.key, r: classifyGroupRisk(d.counts) }))
+    .filter(d => d.r.total > 0);
+  if (evaluadas.length === 0) return null;
+  const nombreDe = d => (DIMENSION_DISPLAY_NAMES[d.key] || d.key);
+  const enRiesgo = evaluadas
+    .filter(d => d.r.tier === 'riesgo')
+    .sort((a, b) => parseFloat(b.r.highPct) - parseFloat(a.r.highPct));
+  const protectoras = evaluadas
+    .filter(d => d.r.tier === 'favorable' && parseFloat(d.r.lowPct) >= 60)
+    .sort((a, b) => parseFloat(b.r.lowPct) - parseFloat(a.r.lowPct));
+
+  const partes = [];
+  if (enRiesgo.length > 0) {
+    const TOPE = 8;
+    const lista = enRiesgo.slice(0, TOPE).map(d => `${nombreDe(d)} (${d.r.highPct}% en riesgo alto o muy alto)`);
+    const resto = enRiesgo.length - TOPE;
+    if (resto > 0) lista.push(`${resto} ${resto === 1 ? 'dimensión más' : 'dimensiones más'} (ver tablas)`);
+    partes.push(`En ${nombre}, ${enRiesgo.length === 1 ? 'la dimensión que requiere' : 'las dimensiones que requieren'} atención prioritaria ${enRiesgo.length === 1 ? 'es' : 'son'}: ${joinEs(lista)}.`);
+  } else {
+    partes.push(`En ${nombre} ninguna dimensión intralaboral o extralaboral alcanza el 40% de trabajadores en riesgo alto o muy alto, por lo que no se identifican dimensiones que requieran intervención prioritaria.`);
+  }
+  if (protectoras.length > 0) {
+    const lista = protectoras.slice(0, 5).map(d => `${nombreDe(d)} (${d.r.lowPct}%)`);
+    partes.push(lista.length === 1
+      ? `Como factor protector se destaca ${lista[0]}, con la mayoría del grupo sin riesgo o en riesgo bajo; se recomienda mantener las prácticas que sostienen este resultado.`
+      : `Como factores protectores se destacan ${joinEs(lista)}, con la mayoría del grupo sin riesgo o en riesgo bajo; se recomienda mantener las prácticas que sostienen estos resultados.`);
+  }
+  return partes.join(' ');
+}
+
 // Two paragraphs (result + general analysis) matching the stress section style.
 function generateStressAnalysis(counts, formLabel) {
   const r = classifyGroupRisk(counts);
@@ -1345,6 +1386,7 @@ module.exports = {
   generateDomainConclusion,
   generateFormGeneralAnalysis,
   generateStressAnalysis,
+  generateGroupDimensionsSummary,
   SOFI_DIMENSIONS,
   SOFI_INDEX_KEY,
   SOFI_LEVELS,

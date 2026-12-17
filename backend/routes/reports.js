@@ -448,6 +448,10 @@ router.post('/organizational', auth, async (req, res) => {
       itemRisk,
       declinedParticipants: declinedNoEvaluados,
       evaluationGroups: evaluationGroupsVisibles,
+      // En el consolidado el desglose es por evaluación (centro de costo); las
+      // secciones por ciudad/departamento repetían lo mismo cortado por otro eje
+      // y la empresa pidió quitarlas (Petroworks, 2026-12-17).
+      omitirSedes: esConsolidado,
       evaluacionesOmitidas
     });
 
@@ -1165,7 +1169,7 @@ function drawEvaluatorSignature(doc, evaluator, pageW, m) {
   }
 }
 
-function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, atRiskDimensions, stressTypology, riskMatrix, areaResults, demandasPorCargo, totalParticipants, completedParticipants, evaluator, texts, itemRisk, declinedParticipants = 0, evaluationGroups = [], evaluacionesOmitidas = [] }) {
+function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, atRiskDimensions, stressTypology, riskMatrix, areaResults, demandasPorCargo, totalParticipants, completedParticipants, evaluator, texts, itemRisk, declinedParticipants = 0, evaluationGroups = [], evaluacionesOmitidas = [], omitirSedes = false }) {
   const m = doc.page.margins.left;
   const pageW = doc.page.width - m * 2;
   const t = texts || templates.buildDefaultOrgTexts({ companyName: evaluation.company_name, totalEvaluated: aggResults.population.total });
@@ -2065,10 +2069,11 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
   // ==========================================================
   // RESULTADOS POR ÁREA (if applicable)
   // ==========================================================
-  // Primero las evaluaciones del consolidado (centros de costo), luego las sedes.
+  // Primero las evaluaciones del consolidado (centros de costo); las sedes solo
+  // en el informe de una evaluación (en el consolidado van omitidas).
   const gruposResultados = [
     ...evaluationGroups.map(g => ({ prefijo: 'EVALUACIÓN', nombre: g.name, agg: g.agg })),
-    ...Object.entries(areaResults || {}).map(([nombre, agg]) => ({ prefijo: 'RESULTADOS', nombre, agg })),
+    ...(omitirSedes ? [] : Object.entries(areaResults || {}).map(([nombre, agg]) => ({ prefijo: 'RESULTADOS', nombre, agg }))),
   ];
   if (evaluacionesOmitidas.length > 0) {
     doc.addPage();
@@ -2124,6 +2129,48 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
       });
       doc.y = aChartsY + aChartH + 15;
       doc.x = m;
+
+      // Lectura del grupo: sin ella la sección era solo gráficas y tablas, y el
+      // evaluador tenía que redactar a mano la interpretación de cada centro.
+      const lecturaGlobal = [
+        templates.generateFormGeneralAnalysis('intralaboral', areaIntra),
+        templates.generateFormGeneralAnalysis('extralaboral', areaExtra),
+        (templates.generateStressAnalysis(areaStress) || [])[0],
+      ].filter(Boolean);
+      const grupoDims = [];
+      templates.DOMAIN_ORDER.forEach(domainKey => {
+        const dimsDominio = [...new Set([
+          ...(templates.DOMAIN_DIMENSIONS[domainKey].A || []),
+          ...(templates.DOMAIN_DIMENSIONS[domainKey].B || [])
+        ])];
+        dimsDominio.forEach(dimKey => {
+          const a = areaAgg.intralaboralA.dimensions[dimKey] || {};
+          const b = areaAgg.intralaboralB.dimensions[dimKey] || {};
+          const counts = {};
+          for (const level of RISK_ORDER) counts[level] = (a[level] || 0) + (b[level] || 0);
+          grupoDims.push({ key: dimKey, counts });
+        });
+      });
+      templates.EXTRALABORAL_DIMENSIONS.forEach(dimKey => {
+        const counts = areaAgg.extralaboral.general.dimensions[dimKey];
+        if (counts) grupoDims.push({ key: dimKey, counts });
+      });
+      const resumenDims = templates.generateGroupDimensionsSummary(areaName, grupoDims);
+      if (lecturaGlobal.length > 0 || resumenDims) {
+        writeSubheading(`Análisis de resultados - ${areaName}`);
+      }
+      lecturaGlobal.forEach(parrafo => writeNarrative(parrafo));
+      writeNarrative(resumenDims);
+      // Ampliación de cada dimensión en riesgo: es lo que el plan de
+      // intervención del centro necesita, y las demás ya quedan nombradas arriba.
+      // Tope de 5 (las de mayor % en riesgo) para que un centro muy afectado no
+      // se convierta en 20 párrafos; el resumen de arriba ya las nombra todas.
+      grupoDims
+        .map(d => ({ ...d, r: templates.classifyGroupRisk(d.counts) }))
+        .filter(d => d.r.tier === 'riesgo')
+        .sort((x, y) => parseFloat(y.r.highPct) - parseFloat(x.r.highPct))
+        .slice(0, 5)
+        .forEach(d => writeNarrative(templates.generateDimensionNarrative(d.key, d.counts)));
 
       // Intralaboral color-coded table for area
       doc.addPage();
