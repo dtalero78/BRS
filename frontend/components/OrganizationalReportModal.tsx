@@ -14,6 +14,8 @@ interface OrgTextField {
 
 interface OrganizationalReportModalProps {
   evaluationId: string;
+  // Informe global: evaluaciones de la misma empresa que se suman a la principal.
+  extraEvaluationIds?: string[];
   evaluationName: string;
   includeCharts?: boolean;
   includeIndividualSummaries?: boolean;
@@ -55,6 +57,7 @@ function editorToTexts(editor: Record<string, string>, fields: OrgTextField[]): 
 
 const OrganizationalReportModal: React.FC<OrganizationalReportModalProps> = ({
   evaluationId,
+  extraEvaluationIds = [],
   evaluationName,
   includeCharts = true,
   includeIndividualSummaries = false,
@@ -118,7 +121,11 @@ const OrganizationalReportModal: React.FC<OrganizationalReportModalProps> = ({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ evaluationId, includeCharts, includeIndividualSummaries, texts }),
+        body: JSON.stringify({
+          evaluationId,
+          ...(extraEvaluationIds.length > 0 ? { evaluationIds: [evaluationId, ...extraEvaluationIds] } : {}),
+          includeCharts, includeIndividualSummaries, texts,
+        }),
       });
 
       if (!response.ok) {
@@ -151,7 +158,8 @@ const OrganizationalReportModal: React.FC<OrganizationalReportModalProps> = ({
       setError(null);
       try {
         const response = await fetch(
-          `${API_URL}/api/reports/organizational/texts?evaluationId=${encodeURIComponent(evaluationId)}`,
+          `${API_URL}/api/reports/organizational/texts?evaluationId=${encodeURIComponent(evaluationId)}`
+            + (extraEvaluationIds.length > 0 ? `&evaluationIds=${encodeURIComponent(extraEvaluationIds.join(','))}` : ''),
           { headers: { Authorization: `Bearer ${token}` } }
         );
         if (!response.ok) {
@@ -179,7 +187,7 @@ const OrganizationalReportModal: React.FC<OrganizationalReportModalProps> = ({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [evaluationId]);
+  }, [evaluationId, extraEvaluationIds.join(',')]);
 
   const handleFieldChange = (key: string, value: string) => {
     setEditor((prev) => ({ ...prev, [key]: value }));
@@ -373,7 +381,10 @@ const OrganizationalReportModal: React.FC<OrganizationalReportModalProps> = ({
             </button>
             <button
               onClick={handleSave}
-              disabled={saving || loadingTexts}
+              // Consolidado: guardar los fijaría en la evaluación principal
+              // (con el número de personas de todas). Se editan solo para esta descarga.
+              disabled={saving || loadingTexts || extraEvaluationIds.length > 0}
+              title={extraEvaluationIds.length > 0 ? 'En el informe consolidado los cambios aplican solo a esta descarga y no se guardan.' : undefined}
               className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium rounded-md border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50"
             >
               {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}

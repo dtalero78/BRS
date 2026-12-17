@@ -172,15 +172,31 @@ router.post('/organizational', auth, async (req, res) => {
       return res.status(400).json({ error: 'evaluationId es requerido' });
     }
 
+    // Informe global de varias evaluaciones de la MISMA empresa (Petroworks,
+    // dic-2026: una evaluación por centro de costo). `evaluationId` sigue
+    // siendo la principal (portada, textos editados); `evaluationIds` suma
+    // las demás. Cada una sale además en su propia sección.
+    const extraIds = Array.isArray(req.body.evaluationIds) ? req.body.evaluationIds : [];
+    // Tope antes de recorrer la lista; solo ids escalares (no arreglos anidados).
+    if (extraIds.length > 60 || [evaluationId, ...extraIds].some(v => typeof v !== 'string' && typeof v !== 'number')) {
+      return res.status(400).json({ error: 'evaluationIds inválido' });
+    }
+    const evalIds = [...new Set([evaluationId, ...extraIds].map(v => String(v)))];
+    if (evalIds.some(v => !/^\d{1,9}$/.test(v)) || evalIds.length > 60) {
+      return res.status(400).json({ error: 'evaluationIds inválido' });
+    }
+    const esConsolidado = evalIds.length > 1;
+
     // Get evaluation + company data
     const evaluationQuery = db('evaluations as e')
       .join('companies as c', 'e.company_id', 'c.id')
-      .where('e.id', evaluationId)
+      .whereIn('e.id', evalIds)
       .select(
         'e.id', 'e.name', 'e.description', 'e.start_date', 'e.end_date', 'e.status', 'e.paid',
         'e.include_coping',
         'e.include_sofi',
         'e.report_text_overrides',
+        'e.company_id',
         'c.name as company_name', 'c.nit as company_nit'
       );
 
@@ -188,7 +204,24 @@ router.post('/organizational', auth, async (req, res) => {
       evaluationQuery.whereIn('e.company_id', await getOwnedCompanyIds(req.user.userId));
     }
 
-    const evaluation = await evaluationQuery.first();
+    const evaluacionesRows = await evaluationQuery;
+    // Todas deben existir, ser del usuario y de la misma empresa: un informe
+    // organizacional mezclando empresas no tiene sentido y filtraría datos.
+    if (evaluacionesRows.length !== evalIds.length
+      || new Set(evaluacionesRows.map(e => e.company_id)).size > 1) {
+      return res.status(404).json({ error: 'Evaluación no encontrada' });
+    }
+    const principal = evaluacionesRows.find(e => String(e.id) === String(evaluationId));
+    const evaluation = principal && esConsolidado
+      ? {
+          ...principal,
+          name: `Informe consolidado (${evalIds.length} evaluaciones)`,
+          paid: evaluacionesRows.every(e => e.paid),
+          start_date: evaluacionesRows.map(e => e.start_date).filter(Boolean).sort((a, b) => new Date(a) - new Date(b))[0] || principal.start_date,
+          end_date: evaluacionesRows.map(e => e.end_date).filter(Boolean).sort((a, b) => new Date(a) - new Date(b)).slice(-1)[0] || principal.end_date,
+        }
+      : principal;
+    const evalById = Object.fromEntries(evaluacionesRows.map(e => [String(e.id), e]));
 
     // El informe organizacional agrega TODAS las pruebas con resultados, asi
     // que se libera cuando ninguna de esas sigue sin pagar (o el admin libero
@@ -196,7 +229,8 @@ router.post('/organizational', auth, async (req, res) => {
     // aportan nada al informe y no tiene sentido cobrarlas para verlo.
     if (REQUIRE_PAID_EVALUATION && evaluation && !evaluation.paid && !isSuperAdmin(req.user)) {
       const unpaidRow = await db('participant_evaluations as pe')
-        .where('pe.evaluation_id', evaluation.id)
+        // Solo las evaluaciones que el admin no liberó completas.
+        .whereIn('pe.evaluation_id', evaluacionesRows.filter(e => !e.paid).map(e => e.id))
         .whereNull('pe.paid_at')
         .whereExists(db('results as r').whereRaw('r.participant_evaluation_id = pe.id'))
         .count('* as c')
@@ -218,16 +252,17 @@ router.post('/organizational', auth, async (req, res) => {
     // Get all results for all participants in this evaluation.
     // El Brief COPE queda fuera si la evaluación no lo aplica: sin sus filas,
     // el agregador no cuenta nada y la sección del informe no se dibuja.
-    const incluyeCoping = evaluation.include_coping !== false;
+    // Por evaluación: en un consolidado cada una conserva su propia bandera.
+    const incluyeCopingDe = (id) => evalById[String(id)].include_coping !== false;
     // SOFI-SM: solo si la evaluación lo aplica (default false, al revés que el COPE).
-    const incluyeSofi = evaluation.include_sofi === true;
+    const incluyeSofiDe = (id) => evalById[String(id)].include_sofi === true;
     const allResults = (await db('results')
       .join('participant_evaluations as pe', 'results.participant_evaluation_id', 'pe.id')
       .join('participants as p', 'pe.participant_id', 'p.id')
-      .where('pe.evaluation_id', evaluationId)
-      .select('results.*', 'p.demographic_data', 'p.email'))
-      .filter(row => incluyeCoping || row.questionnaire_type !== 'coping')
-      .filter(row => incluyeSofi || row.questionnaire_type !== 'sofi');
+      .whereIn('pe.evaluation_id', evalIds)
+      .select('results.*', 'pe.evaluation_id', 'p.demographic_data', 'p.email'))
+      .filter(row => incluyeCopingDe(row.evaluation_id) || row.questionnaire_type !== 'coping')
+      .filter(row => incluyeSofiDe(row.evaluation_id) || row.questionnaire_type !== 'sofi');
 
     // Fetch per-participant data only if individual summaries are requested
     let participantSummaries = [];
@@ -236,10 +271,10 @@ router.post('/organizational', auth, async (req, res) => {
         .join('participants as p', 'pe.participant_id', 'p.id')
         .join('evaluations as e', 'pe.evaluation_id', 'e.id')
         .join('companies as c', 'e.company_id', 'c.id')
-        .where('pe.evaluation_id', evaluationId)
+        .whereIn('pe.evaluation_id', evalIds)
         .where('pe.status', 'completed')
         .select(
-          'pe.id as pe_id', 'pe.completed_at', 'pe.status',
+          'pe.id as pe_id', 'pe.completed_at', 'pe.status', 'pe.evaluation_id',
           'p.email', 'p.demographic_data',
           'e.name as evaluation_name',
           'c.name as company_name', 'c.nit as company_nit'
@@ -249,8 +284,8 @@ router.post('/organizational', auth, async (req, res) => {
         const resultRows = (await db('results')
           .where('participant_evaluation_id', pe.pe_id)
           .select('*'))
-          .filter(row => incluyeCoping || row.questionnaire_type !== 'coping')
-          .filter(row => incluyeSofi || row.questionnaire_type !== 'sofi');
+          .filter(row => incluyeCopingDe(pe.evaluation_id) || row.questionnaire_type !== 'coping')
+          .filter(row => incluyeSofiDe(pe.evaluation_id) || row.questionnaire_type !== 'sofi');
         if (resultRows.length === 0) continue;
         const resultsByType = {};
         resultRows.forEach(row => {
@@ -268,12 +303,12 @@ router.post('/organizational', auth, async (req, res) => {
     }
 
     const totalParticipants = await db('participant_evaluations')
-      .where('evaluation_id', evaluationId)
+      .whereIn('evaluation_id', evalIds)
       .count('id as count')
       .first();
 
     const completedParticipants = await db('participant_evaluations')
-      .where('evaluation_id', evaluationId)
+      .whereIn('evaluation_id', evalIds)
       .where('status', 'completed')
       .count('id as count')
       .first();
@@ -288,7 +323,7 @@ router.post('/organizational', auth, async (req, res) => {
     // Get ficha_datos responses for demographic analysis
     const fichaResponses = (await db('responses')
       .join('participant_evaluations as pe', 'responses.participant_evaluation_id', 'pe.id')
-      .where('pe.evaluation_id', evaluationId)
+      .whereIn('pe.evaluation_id', evalIds)
       .where('responses.questionnaire_type', 'ficha_datos')
       .select('responses.responses', 'pe.participant_id', 'pe.id as participant_evaluation_id'))
       .filter(r => evaluatedPeIds.has(r.participant_evaluation_id));
@@ -296,7 +331,7 @@ router.post('/organizational', auth, async (req, res) => {
     // Get stress responses for typology analysis
     const stressResponses = (await db('responses')
       .join('participant_evaluations as pe', 'responses.participant_evaluation_id', 'pe.id')
-      .where('pe.evaluation_id', evaluationId)
+      .whereIn('pe.evaluation_id', evalIds)
       .where('responses.questionnaire_type', 'estres')
       .select('responses.responses', 'pe.participant_id', 'pe.id as participant_evaluation_id'))
       .filter(r => evaluatedPeIds.has(r.participant_evaluation_id));
@@ -312,7 +347,7 @@ router.post('/organizational', auth, async (req, res) => {
     });
     const itemRiskRows = await db('responses')
       .join('participant_evaluations as pe', 'responses.participant_evaluation_id', 'pe.id')
-      .where('pe.evaluation_id', evaluationId)
+      .whereIn('pe.evaluation_id', evalIds)
       .whereIn('responses.questionnaire_type', ITEM_RISK_TYPES)
       .whereNotNull('responses.completed_at')
       .select('responses.responses', 'responses.questionnaire_type', 'pe.id as participant_evaluation_id');
@@ -328,7 +363,7 @@ router.post('/organizational', auth, async (req, res) => {
     // pudo cargar respuestas por foto/Excel): esa persona ya cuenta como
     // evaluada, y contarla también aquí la sumaba dos veces.
     const declinedNoEvaluados = (await db('participant_evaluations')
-      .where('evaluation_id', evaluationId)
+      .whereIn('evaluation_id', evalIds)
       .whereNotNull('consent_declined_at')
       .whereNot('status', 'completed')
       .select('id'))
@@ -359,6 +394,22 @@ router.post('/organizational', auth, async (req, res) => {
     const stressTypology = aggregateStressTypology(stressResponses);
     const riskMatrix = buildRiskPrioritizationMatrix(aggResults);
     const areaResults = aggregateResultsByArea(allResults, fichaResponses);
+    // En el consolidado, una sección por evaluación (centro de costo), en el
+    // orden en que se eligieron. Mismo bloque de dibujo que las sedes.
+    const evaluationGroups = esConsolidado
+      ? evalIds
+          .map(id => ({
+            name: evalById[id].name,
+            agg: aggregateResultsByForm(allResults.filter(r => String(r.evaluation_id) === id)),
+          }))
+          .filter(g => g.agg.population.total > 0)
+      : [];
+    // Confidencialidad: con menos de 5 personas la sección de una evaluación
+    // serían casi los resultados de una persona entregados a la empresa. Mismo
+    // umbral que las sedes; esas personas siguen contando en el total.
+    const MIN_GRUPO = 5;
+    const evaluacionesOmitidas = evaluationGroups.filter(g => g.agg.population.total < MIN_GRUPO).map(g => g.name);
+    const evaluationGroupsVisibles = evaluationGroups.filter(g => g.agg.population.total >= MIN_GRUPO);
     const cargoResults = aggregateResultsByCargo(allResults, fichaResponses);
     const demandasPorCargo = buildDemandasPorCargo(cargoResults);
 
@@ -395,7 +446,9 @@ router.post('/organizational', auth, async (req, res) => {
       evaluator: evaluatorObj,
       texts: reportTexts,
       itemRisk,
-      declinedParticipants: declinedNoEvaluados
+      declinedParticipants: declinedNoEvaluados,
+      evaluationGroups: evaluationGroupsVisibles,
+      evaluacionesOmitidas
     });
 
     // Append individual summaries if requested
@@ -443,25 +496,37 @@ router.get('/organizational/texts', auth, async (req, res) => {
     if (!evaluationId) {
       return res.status(400).json({ error: 'evaluationId es requerido' });
     }
+    // Informe consolidado: los textos por defecto (número de evaluados, ciudad)
+    // se calculan sobre TODAS las evaluaciones, o el texto diría el número de
+    // la principal sola ("se evaluó a 52") en un informe de 373. Los textos
+    // guardados siguen siendo los de la principal.
+    const extra = String(req.query.evaluationIds || '').split(',').map(v => v.trim()).filter(Boolean);
+    if (extra.length > 60) return res.status(400).json({ error: 'evaluationIds inválido' });
+    const evalIds = [...new Set([String(evaluationId), ...extra])];
+    if (evalIds.some(v => !/^\d{1,9}$/.test(v))) {
+      return res.status(400).json({ error: 'evaluationIds inválido' });
+    }
 
     const evalQuery = db('evaluations as e')
       .join('companies as c', 'e.company_id', 'c.id')
-      .where('e.id', evaluationId)
-      .select('e.id', 'e.report_text_overrides', 'c.name as company_name');
+      .whereIn('e.id', evalIds)
+      .select('e.id', 'e.company_id', 'e.report_text_overrides', 'c.name as company_name');
 
     if (!isSuperAdmin(req.user)) {
       evalQuery.whereIn('e.company_id', await getOwnedCompanyIds(req.user.userId));
     }
 
-    const evaluation = await evalQuery.first();
-    if (!evaluation) {
+    const evaluaciones = await evalQuery;
+    const evaluation = evaluaciones.find(e => String(e.id) === String(evaluationId));
+    if (!evaluation || evaluaciones.length !== evalIds.length
+      || new Set(evaluaciones.map(e => e.company_id)).size > 1) {
       return res.status(404).json({ error: 'Evaluación no encontrada' });
     }
 
     // total evaluated = unique participant_evaluations that have results (matches population.total)
     const totalRow = await db('results')
       .join('participant_evaluations as pe', 'results.participant_evaluation_id', 'pe.id')
-      .where('pe.evaluation_id', evaluationId)
+      .whereIn('pe.evaluation_id', evalIds)
       .countDistinct('results.participant_evaluation_id as count')
       .first();
     const totalEvaluated = parseInt(totalRow?.count || 0, 10);
@@ -471,7 +536,7 @@ router.get('/organizational/texts', auth, async (req, res) => {
     // a la que imprime el informe.
     const fichaRows = await db('responses')
       .join('participant_evaluations as pe', 'responses.participant_evaluation_id', 'pe.id')
-      .where('pe.evaluation_id', evaluationId)
+      .whereIn('pe.evaluation_id', evalIds)
       .where('responses.questionnaire_type', 'ficha_datos')
       .select('responses.responses', 'pe.participant_id', 'pe.id as participant_evaluation_id');
 
@@ -481,7 +546,13 @@ router.get('/organizational/texts', auth, async (req, res) => {
       city: templates.resolveReportCity(aggregateExtendedDemographics(fichaRows))
     });
     const savedOverrides = parseJsonMaybe(evaluation.report_text_overrides);
-    const texts = templates.mergeOrgTexts(defaults, savedOverrides);
+    // Consolidado: los textos guardados son de la evaluación principal; los que
+    // dependen de la población (conclusiones con el número de evaluados, ciudad)
+    // se toman de los defaults calculados sobre todas.
+    const overridesAplicables = evalIds.length > 1 && savedOverrides
+      ? Object.fromEntries(Object.entries(savedOverrides).filter(([k]) => k !== 'conclusiones' && k !== 'ciudad'))
+      : savedOverrides;
+    const texts = templates.mergeOrgTexts(defaults, overridesAplicables);
 
     res.json({
       fields: templates.ORG_TEXT_FIELDS,
@@ -1094,7 +1165,7 @@ function drawEvaluatorSignature(doc, evaluator, pageW, m) {
   }
 }
 
-function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, atRiskDimensions, stressTypology, riskMatrix, areaResults, demandasPorCargo, totalParticipants, completedParticipants, evaluator, texts, itemRisk, declinedParticipants = 0 }) {
+function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, atRiskDimensions, stressTypology, riskMatrix, areaResults, demandasPorCargo, totalParticipants, completedParticipants, evaluator, texts, itemRisk, declinedParticipants = 0, evaluationGroups = [], evaluacionesOmitidas = [] }) {
   const m = doc.page.margins.left;
   const pageW = doc.page.width - m * 2;
   const t = texts || templates.buildDefaultOrgTexts({ companyName: evaluation.company_name, totalEvaluated: aggResults.population.total });
@@ -1994,10 +2065,24 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
   // ==========================================================
   // RESULTADOS POR ÁREA (if applicable)
   // ==========================================================
-  if (areaResults && Object.keys(areaResults).length > 0) {
-    for (const [areaName, areaAgg] of Object.entries(areaResults)) {
+  // Primero las evaluaciones del consolidado (centros de costo), luego las sedes.
+  const gruposResultados = [
+    ...evaluationGroups.map(g => ({ prefijo: 'EVALUACIÓN', nombre: g.name, agg: g.agg })),
+    ...Object.entries(areaResults || {}).map(([nombre, agg]) => ({ prefijo: 'RESULTADOS', nombre, agg })),
+  ];
+  if (evaluacionesOmitidas.length > 0) {
+    doc.addPage();
+    drawSectionBanner(doc, m, doc.y, pageW, 'RESULTADOS POR EVALUACIÓN');
+    doc.y += 40;
+    doc.x = m;
+    doc.fontSize(9.5).fillColor('#374151').font('Helvetica').text(
+      `Para proteger la confidencialidad de los resultados individuales, no se presentan por separado las evaluaciones con menos de 5 personas evaluadas: ${evaluacionesOmitidas.join('; ')}. Sus resultados sí están incluidos en los totales de este informe.`,
+      m, doc.y, { width: pageW, align: 'justify' });
+  }
+  if (gruposResultados.length > 0) {
+    for (const { prefijo, nombre: areaName, agg: areaAgg } of gruposResultados) {
       doc.addPage();
-      drawSectionBanner(doc, m, doc.y, pageW, `RESULTADOS: ${areaName.toUpperCase()}`);
+      drawSectionBanner(doc, m, doc.y, pageW, `${prefijo}: ${areaName.toUpperCase()}`);
       doc.y += 40;
       doc.moveDown(0.5);
 

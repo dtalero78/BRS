@@ -6,6 +6,8 @@ import OrganizationalReportModal from './OrganizationalReportModal';
 interface Evaluation {
   id: string;
   name: string;
+  companyId?: string | number;
+  companyName?: string;
   description: string;
   start_date: string;
   end_date: string;
@@ -89,6 +91,10 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
   const [includeIndividualSummaries, setIncludeIndividualSummaries] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [showOrgModal, setShowOrgModal] = useState(false);
+  // Informe global: otras evaluaciones de la MISMA empresa que se suman a la
+  // elegida (p. ej. una por centro de costo). Cada una sale además en su
+  // propia sección dentro del informe.
+  const [extraEvaluationIds, setExtraEvaluationIds] = useState<string[]>([]);
 
   // Participantes con resultados de LA evaluación seleccionada (antes se listaban
   // los de todas las evaluaciones a la vez).
@@ -246,7 +252,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
         <Step number={2} title="¿De cuál evaluación?">
           <select
             value={selectedEvaluation}
-            onChange={(e) => setSelectedEvaluation(e.target.value)}
+            onChange={(e) => { setSelectedEvaluation(e.target.value); setExtraEvaluationIds([]); }}
             className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
           >
             <option value="">Selecciona una evaluación</option>
@@ -256,6 +262,47 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
               </option>
             ))}
           </select>
+          {reportType === 'organizational' && selectedEvaluation && (() => {
+            const principal = evaluations.find((ev) => String(ev.id) === String(selectedEvaluation));
+            const hermanas = principal?.companyId == null ? [] : evaluations.filter((ev) =>
+              String(ev.id) !== String(selectedEvaluation) && String(ev.companyId) === String(principal.companyId));
+            if (hermanas.length === 0) return null;
+            const toggle = (id: string) => setExtraEvaluationIds((prev) =>
+              prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
+            return (
+              <div className="mt-3 rounded-xl border border-gray-200 bg-gray-50 p-3">
+                <p className="text-sm font-medium text-gray-800">
+                  Combinar con otras evaluaciones de {principal?.companyName || 'la misma empresa'} (opcional)
+                </p>
+                <p className="mb-2 text-xs text-gray-500">
+                  Sale un solo informe con todas las personas, y cada evaluación (por ejemplo, cada centro de costo) en su propia sección.
+                </p>
+                <div className="max-h-48 space-y-1 overflow-y-auto">
+                  {hermanas.map((ev) => (
+                    <label key={ev.id} className="flex cursor-pointer items-center gap-2 text-sm text-gray-700">
+                      <input
+                        type="checkbox"
+                        checked={extraEvaluationIds.includes(String(ev.id))}
+                        onChange={() => toggle(String(ev.id))}
+                        className="h-4 w-4 rounded border-gray-300 text-blue-600"
+                      />
+                      {ev.name}
+                    </label>
+                  ))}
+                </div>
+                {hermanas.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setExtraEvaluationIds(
+                      extraEvaluationIds.length === hermanas.length ? [] : hermanas.map((ev) => String(ev.id)))}
+                    className="mt-2 text-xs font-medium text-blue-700 hover:underline"
+                  >
+                    {extraEvaluationIds.length === hermanas.length ? 'Quitar todas' : 'Marcar todas'}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
         </Step>
 
         {/* Paso 3 — Participante (solo individual) */}
@@ -423,7 +470,10 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
       {showOrgModal && selectedEvaluation && (
         <OrganizationalReportModal
           evaluationId={selectedEvaluation}
-          evaluationName={currentEvaluation?.name || ''}
+          extraEvaluationIds={extraEvaluationIds}
+          evaluationName={extraEvaluationIds.length > 0
+            ? `${currentEvaluation?.name || ''} + ${extraEvaluationIds.length} evaluación(es)`
+            : (currentEvaluation?.name || '')}
           includeCharts={includeCharts}
           includeIndividualSummaries={includeIndividualSummaries}
           onClose={() => setShowOrgModal(false)}

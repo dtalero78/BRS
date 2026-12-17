@@ -970,6 +970,13 @@ Un falso negativo (mala luz, cámara de gama baja) deja al trabajador varado. En
 - Página de interpretación y recomendaciones
 - Footers con fecha y paginación
 
+### Informe global de varias evaluaciones (mismo informe organizacional)
+Pedido de Petroworks (2026-12-17): una evaluación por centro de costo, y necesitaban el informe de la empresa completa sin perder el de cada centro. En `/evaluator/reports`, informe organizacional, al elegir una evaluación aparece "Combinar con otras evaluaciones de <empresa>" (solo las de la **misma** empresa). `POST /api/reports/organizational` acepta `evaluationIds` además de `evaluationId` (la principal: portada y textos editados).
+- Todas deben ser del usuario y de la misma empresa; si no, `404` (nunca mezclar empresas en un informe).
+- Población = suma de todas; candado de pago sobre las que el admin no liberó; COPE/SOFI se filtran **por evaluación** con su propia bandera.
+- Al final, una sección "EVALUACIÓN: <nombre>" por cada una (mismo bloque de dibujo que las sedes), y después las sedes.
+- Petroworks real: 10 evaluaciones → 373 personas, 88 páginas. Las evaluaciones no se tocan: cada una sigue sacando su propio informe.
+
 ### Anexo opcional: preguntas y respuestas (informe individual)
 Pedido 2026-12-14. Casilla "Preguntas y respuestas (anexo confidencial)" en `/evaluator/reports`, **desmarcada por defecto**; el backend solo lo agrega con `includeAnswers: true` explícito. Va al final (unas 5 páginas), con aviso de uso exclusivo del profesional: son datos sensibles (Ley 1581) y reservados (Res. 2646), mucho más expuestos que un nivel de riesgo. Contenido: ficha por nombre de campo (las preguntas de dos partes muestran ambas: "Bogotá / Cundinamarca") y la batería oficial con el número guardado devuelto a su etiqueta ("Siempre"…"Nunca"; estrés con su escala de 4). Las condicionales que no aplicaron no se listan; COPE/ICL/SOFI no entran. `utils/answers-annex.js` + `drawAnswersAnnex()` en `reports.js`.
 
