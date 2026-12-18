@@ -43,6 +43,8 @@ interface Evaluation {
   /** Pruebas pagadas por Wompi y completadas que siguen sin pagar. */
   paidParticipants?: number;
   unpaidCompletedParticipants?: number;
+  /** false en instancias sin cobro: ahí no se muestra ninguna insignia de pago. */
+  paymentsEnabled?: boolean;
   includeCoping: boolean;
   includeSofi: boolean;
   totalParticipants: number;
@@ -580,6 +582,7 @@ export default function EvaluatorEvaluations() {
                           <div className="ml-2">
                             {getStatusBadge(evaluation.status)}
                           </div>
+                          {evaluation.paymentsEnabled !== false && (
                           <div className="ml-2">
                             {/* `paid` es el interruptor del admin para toda la
                                 evaluacion; sin el, el estado sale del pago por
@@ -607,6 +610,7 @@ export default function EvaluatorEvaluations() {
                               </span>
                             )}
                           </div>
+                          )}
                           {/* Solo se marca cuando el COPE esta activo: es el caso
                               que agrega 28 preguntas al participante. */}
                           {evaluation.includeCoping && (

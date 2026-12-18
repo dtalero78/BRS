@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const Joi = require('joi');
 const { auth, authorize, getOwnedCompanyIds } = require('../middleware/auth');
+const { REQUIRE_PAID_EVALUATION } = require('../config/brand');
 const db = require('../config/database');
 const { v4: uuidv4 } = require('uuid');
 const multer = require('multer');
@@ -113,7 +114,11 @@ router.get('/', auth, async (req, res) => {
           // cuantas completadas siguen sin pagar. `paid` sigue siendo el
           // interruptor del admin para la evaluacion completa.
           paidParticipants: parseInt(evaluation.paid_participants) || 0,
-          unpaidCompletedParticipants: parseInt(evaluation.unpaid_completed_participants) || 0,
+          // En instancias sin cobro (BRAND_REQUIRE_PAID_EVALUATION=false, p. ej.
+          // Shaddai) nada está "por pagar": la insignia ámbar hacía creer que el
+          // Excel o los informes estaban bloqueados (reportado 2026-12-18).
+          unpaidCompletedParticipants: REQUIRE_PAID_EVALUATION ? (parseInt(evaluation.unpaid_completed_participants) || 0) : 0,
+          paymentsEnabled: REQUIRE_PAID_EVALUATION,
           includeCoping: evaluation.include_coping !== false,
           includeSofi: evaluation.include_sofi === true,
           language: evaluation.language || 'es',
