@@ -3,6 +3,7 @@ import { useRouter } from 'next/router';
 import Link from 'next/link';
 import FlowLayout from '../../components/FlowLayout';
 import { API_URL } from '../../config/api';
+import { fetchAllEvaluationParticipants } from '../../lib/evaluationParticipants';
 import toast from 'react-hot-toast';
 
 interface Evaluation {
@@ -14,6 +15,7 @@ interface Evaluation {
 
 interface ParticipantResult {
   participantId: number;
+  peId?: number;
   firstName: string;
   lastName: string;
   documentType?: string;
@@ -129,24 +131,12 @@ export default function Results() {
     
     try {
       setLoading(true);
-      const token = localStorage.getItem('token');
-      
-      // Fetch participants for the selected evaluation
-      const response = await fetch(`${API_URL}/api/participants/evaluation/${selectedEvaluation}`, {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-
-      if (!response.ok) {
-        throw new Error('Error al cargar los participantes');
-      }
-
-      const data = await response.json();
+      const data = await fetchAllEvaluationParticipants(selectedEvaluation);
       
       // Process participants to include result status
       const processedParticipants = data.participants?.map((p: any) => ({
         participantId: p.id,
+        peId: p.participant_evaluation_id,
         firstName: p.firstName,
         lastName: p.lastName,
         documentType: p.documentType,
@@ -205,6 +195,7 @@ export default function Results() {
    * se lee como "el botón no sirve".
    */
   const handleExportXls = async () => {
+    if (!selectedEvaluation) return;
     if (filteredParticipants.length === 0) {
       toast.error('No hay participantes para exportar');
       return;
@@ -226,11 +217,27 @@ export default function Results() {
 
     const fecha = (f?: string | null) => (f ? new Date(f).toLocaleDateString('es-CO') : '');
 
+    // El nivel por cuestionario y por dimensión se pide aparte (?detail=1): la
+    // lista no lo trae para no engordar cada carga de la pantalla.
+    let detalle: { columns: { key: string; label: string }[]; byPe: Record<number, any> } = { columns: [], byPe: {} };
+    try {
+      const data = await fetchAllEvaluationParticipants(selectedEvaluation, 'detail=1');
+      detalle.columns = data.riskDetailColumns || [];
+      (data.participants || []).forEach((p: any) => { detalle.byPe[p.participant_evaluation_id] = p; });
+    } catch (e) {
+      toast.error('No se pudo obtener el detalle de riesgo. Intenta de nuevo.');
+      return;
+    }
+    const nivel = (k?: string | null) => (k ? (RIESGO_TEXTO[k] || k) : '');
+
     const headers = ['Nombres', 'Apellidos', 'Tipo doc', 'Documento', 'Departamento', 'Cargo',
-      'Forma', 'Estado', 'Cuestionarios respondidos', 'Nivel de riesgo general',
+      'Forma', 'Estado', 'Cuestionarios respondidos',
+      'Riesgo intralaboral', 'Riesgo extralaboral', 'Riesgo estrés',
       'Resultados calculados', 'Fecha de finalización'];
 
-    const rows = exportables.map(p => [
+    const rows = exportables.map(p => {
+      const totals = (p.peId != null && detalle.byPe[p.peId]?.riskTotals) || {};
+      return [
       p.firstName || '',
       p.lastName || '',
       p.documentType || '',
@@ -242,10 +249,24 @@ export default function Results() {
       (p.completedQuestionnaires || []).map(c => CUESTIONARIO_TEXTO[c] || c).join(', '),
       // El nivel se escribe en palabras, no con la clave interna: este archivo
       // lo abre el cliente, no el sistema.
-      p.overallRiskLevel ? (RIESGO_TEXTO[p.overallRiskLevel] || p.overallRiskLevel) : '',
+      nivel(totals.intralaboral),
+      nivel(totals.extralaboral),
+      nivel(totals.estres),
       p.hasResults ? 'Sí' : 'No',
       fecha(p.completedAt),
-    ]);
+    ];
+    });
+
+    // Hoja 2: una columna por dominio y dimensión, para ubicar a quién
+    // intervenir. Solo columnas con algún dato (Forma A y B tienen dimensiones
+    // distintas, y una columna vacía de punta a punta solo estorba).
+    const conDetalle = exportables.filter(p => p.peId != null && detalle.byPe[p.peId]?.riskDetail);
+    const colsUsadas = detalle.columns.filter(c => conDetalle.some(p => detalle.byPe[p.peId as number].riskDetail[c.key]));
+    const headersDet = ['Nombres', 'Apellidos', 'Documento', 'Forma', ...colsUsadas.map(c => c.label)];
+    const rowsDet = conDetalle.map(p => {
+      const d = detalle.byPe[p.peId as number].riskDetail;
+      return [p.firstName || '', p.lastName || '', p.documentNumber || '', p.formType || '', ...colsUsadas.map(c => nivel(d[c.key]))];
+    });
 
     // .xls real (BIFF8) y no CSV, por lo mismo que en Participantes: Excel abre
     // el CSV con el separador del sistema y en equipos con coma parte mal las
@@ -255,6 +276,11 @@ export default function Results() {
     ws['!cols'] = headers.map(h => ({ wch: Math.max(14, h.length + 2) }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Resultados');
+    if (rowsDet.length > 0) {
+      const wsDet = XLSX.utils.aoa_to_sheet([headersDet, ...rowsDet]);
+      wsDet['!cols'] = headersDet.map((h, i) => ({ wch: i < 4 ? 16 : Math.min(28, Math.max(12, h.length + 2)) }));
+      XLSX.utils.book_append_sheet(wb, wsDet, 'Detalle por dimensión');
+    }
     const nombre = (selectedEvaluationData?.name || 'evaluacion').replace(/[^\w\sáéíóúñÁÉÍÓÚÑ-]/g, '').trim().replace(/\s+/g, '_');
     XLSX.writeFile(wb, `resultados_${nombre}_${new Date().toISOString().slice(0, 10)}.xls`, { bookType: 'xls' });
     toast.success(`Exportados ${rows.length} participantes`);

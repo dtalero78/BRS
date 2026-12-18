@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/router';
 import axios from 'axios';
+import { fetchAllEvaluationParticipants } from '../../../lib/evaluationParticipants';
 import FlowLayout from '../../../components/FlowLayout';
 import { 
   UserCircle, 
@@ -70,14 +71,7 @@ export default function ResultsDashboard() {
         evaluationsArray.map(async (evaluation: any) => {
           try {
             // Get participants data to get real counts
-            const participantsRes = await axios.get(
-              `${API_URL}/api/participants/evaluation/${evaluation.id}`,
-              { headers: { Authorization: `Bearer ${token}` } }
-            );
-            
-            const participantsArray = Array.isArray(participantsRes.data) ? 
-              participantsRes.data : 
-              participantsRes.data.participants || [];
+            const { participants: participantsArray } = await fetchAllEvaluationParticipants(evaluation.id);
               
             const totalParticipants = participantsArray.length;
             const completedParticipants = participantsArray.filter(p => p.completedAt || p.status === 'completed').length;
@@ -123,15 +117,7 @@ export default function ResultsDashboard() {
   const fetchParticipants = async (evaluationId: number) => {
     try {
       const token = localStorage.getItem('token');
-      const response = await axios.get(
-        `${API_URL}/api/participants/evaluation/${evaluationId}`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      
-      // Extract participants from response (handle both array and object format)
-      const participantsArray = Array.isArray(response.data) ? 
-        response.data : 
-        response.data.participants || [];
+      const { participants: participantsArray } = await fetchAllEvaluationParticipants(evaluationId);
       
       // Check which participants have results
       const participantsWithStatus = await Promise.all(

@@ -11,6 +11,7 @@ const XLSX = require('xlsx');
 const whatsappSender = require('../services/whatsapp-sender');
 const { REQUIRE_PAID_EVALUATION } = require('../config/brand');
 const { calcularTiempos } = require('../utils/battery-timing');
+const { riskDetailColumns, extractRisk } = require('../utils/risk-export');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -508,6 +509,10 @@ router.get('/evaluation/:evaluationId', auth, async (req, res) => {
     const responsesByParticipant = {};
     const resultsByParticipant = {};
     const overallRiskByParticipant = {};
+    const resultRowsByParticipant = {};
+    // ?detail=1 lo pide solo la exportación de Resultados: el nivel de cada
+    // dimensión por persona engorda la respuesta y la lista no lo muestra.
+    const withDetail = req.query.detail === '1';
 
     responses.forEach(response => {
       if (!responsesByParticipant[response.participant_evaluation_id]) {
@@ -521,6 +526,7 @@ router.get('/evaluation/:evaluationId', auth, async (req, res) => {
         resultsByParticipant[result.participant_evaluation_id] = [];
       }
       resultsByParticipant[result.participant_evaluation_id].push(result.questionnaire_type);
+      (resultRowsByParticipant[result.participant_evaluation_id] ||= []).push(result);
 
       // Extract overall risk level from intralaboral results (puntaje_total)
       try {
@@ -559,6 +565,12 @@ router.get('/evaluation/:evaluationId', auth, async (req, res) => {
 
         const completedQuestionnaires = responsesByParticipant[p.pe_id] || [];
         const hasResults = Boolean(resultsByParticipant[p.pe_id] && resultsByParticipant[p.pe_id].length > 0);
+        // Mismo criterio que evaluationPaid: el nivel por cuestionario y por
+        // dimensión es el contenido del informe individual (bloqueado sin pago),
+        // así que el servidor no lo entrega para una prueba sin pagar. Filtrarlo
+        // solo en la pantalla dejaba el candado en el navegador.
+        const pagada = (!REQUIRE_PAID_EVALUATION || isSuperAdmin(req.user)) ? true : (!!evaluation.paid || !!p.pe_paid_at);
+        const risk = pagada ? extractRisk(resultRowsByParticipant[p.pe_id] || [], demographicData.formType || null) : null;
 
         return {
           id: p.id,
@@ -576,10 +588,12 @@ router.get('/evaluation/:evaluationId', auth, async (req, res) => {
           completed_questionnaires: completedQuestionnaires,
           hasResults: hasResults,
           overall_risk_level: overallRiskByParticipant[p.pe_id] || null,
+          riskTotals: risk ? risk.totals : null,
+          ...(withDetail && risk ? { riskDetail: risk.detail } : {}),
           completionPercentage: 0,
           // Misma semántica que en GET /: pagada por prueba (pe.paid_at) o
           // evaluación liberada a mano por el admin (evaluations.paid).
-          evaluationPaid: (!REQUIRE_PAID_EVALUATION || isSuperAdmin(req.user)) ? true : (!!evaluation.paid || !!p.pe_paid_at),
+          evaluationPaid: pagada,
           paidAt: p.pe_paid_at || null,
           startedAt: p.assigned_at,
           completedAt: p.completed_at,
@@ -589,6 +603,7 @@ router.get('/evaluation/:evaluationId', auth, async (req, res) => {
           evaluationUrl: p.access_token ? `${getBaseUrl(req)}/participant/evaluation/${p.access_token}` : null
         };
       }),
+      ...(withDetail ? { riskDetailColumns: riskDetailColumns() } : {}),
       pagination: {
         page: parseInt(page),
         limit: parseInt(limit),

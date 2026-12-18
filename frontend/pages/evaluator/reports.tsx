@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import FlowLayout from '../../components/FlowLayout';
 import ReportGenerator from '../../components/ReportGenerator';
+import { fetchAllEvaluationParticipants } from '../../lib/evaluationParticipants';
 
 import { API_URL } from '../../config/api';
 
@@ -68,12 +69,7 @@ export default function ReportsPage() {
         const LOTE = 8;
         const pedirParticipantes = async (evaluation: Evaluation) => {
           try {
-            const participantsResponse = await fetch(`${apiUrl}/api/participants/evaluation/${evaluation.id}?limit=1000`, {
-              headers: { 'Authorization': `Bearer ${token}` }
-            });
-            if (!participantsResponse.ok) return [];
-            const participantsData = await participantsResponse.json();
-            const participantsArray = Array.isArray(participantsData) ? participantsData : participantsData.participants || [];
+            const { participants: participantsArray } = await fetchAllEvaluationParticipants(evaluation.id);
 
             // Etiquetamos cada participante con su evaluación para poder
             // filtrarlos después (el endpoint no devuelve el evaluation_id).
