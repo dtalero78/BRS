@@ -229,14 +229,20 @@ export default function Results() {
       return;
     }
     const nivel = (k?: string | null) => (k ? (RIESGO_TEXTO[k] || k) : '');
+    // Puntaje transformado (0-100, el que se compara con el baremo) como número,
+    // para que Excel lo pueda ordenar y filtrar.
+    const puntaje = (v?: number | null): number | string => (typeof v === 'number' && Number.isFinite(v) ? v : '');
 
     const headers = ['Nombres', 'Apellidos', 'Tipo doc', 'Documento', 'Departamento', 'Cargo',
       'Forma', 'Estado', 'Cuestionarios respondidos',
-      'Riesgo intralaboral', 'Riesgo extralaboral', 'Riesgo estrés',
+      'Puntaje intralaboral', 'Riesgo intralaboral',
+      'Puntaje extralaboral', 'Riesgo extralaboral',
+      'Puntaje estrés', 'Riesgo estrés',
       'Resultados calculados', 'Fecha de finalización'];
 
     const rows = exportables.map(p => {
       const totals = (p.peId != null && detalle.byPe[p.peId]?.riskTotals) || {};
+      const pts = (p.peId != null && detalle.byPe[p.peId]?.riskTotalScores) || {};
       return [
       p.firstName || '',
       p.lastName || '',
@@ -249,9 +255,9 @@ export default function Results() {
       (p.completedQuestionnaires || []).map(c => CUESTIONARIO_TEXTO[c] || c).join(', '),
       // El nivel se escribe en palabras, no con la clave interna: este archivo
       // lo abre el cliente, no el sistema.
-      nivel(totals.intralaboral),
-      nivel(totals.extralaboral),
-      nivel(totals.estres),
+      puntaje(pts.intralaboral), nivel(totals.intralaboral),
+      puntaje(pts.extralaboral), nivel(totals.extralaboral),
+      puntaje(pts.estres), nivel(totals.estres),
       p.hasResults ? 'Sí' : 'No',
       fecha(p.completedAt),
     ];
@@ -262,10 +268,15 @@ export default function Results() {
     // distintas, y una columna vacía de punta a punta solo estorba).
     const conDetalle = exportables.filter(p => p.peId != null && detalle.byPe[p.peId]?.riskDetail);
     const colsUsadas = detalle.columns.filter(c => conDetalle.some(p => detalle.byPe[p.peId as number].riskDetail[c.key]));
-    const headersDet = ['Nombres', 'Apellidos', 'Documento', 'Forma', ...colsUsadas.map(c => c.label)];
+    // Cada dimensión en dos columnas: puntaje transformado y nivel de riesgo.
+    const headersDet = ['Nombres', 'Apellidos', 'Documento', 'Forma',
+      ...colsUsadas.flatMap(c => [`${c.label} (puntaje)`, `${c.label} (nivel)`])];
     const rowsDet = conDetalle.map(p => {
-      const d = detalle.byPe[p.peId as number].riskDetail;
-      return [p.firstName || '', p.lastName || '', p.documentNumber || '', p.formType || '', ...colsUsadas.map(c => nivel(d[c.key]))];
+      const fila = detalle.byPe[p.peId as number];
+      const d = fila.riskDetail;
+      const sc = fila.riskScores || {};
+      return [p.firstName || '', p.lastName || '', p.documentNumber || '', p.formType || '',
+        ...colsUsadas.flatMap(c => [puntaje(sc[c.key]), nivel(d[c.key])])];
     });
 
     // .xls real (BIFF8) y no CSV, por lo mismo que en Participantes: Excel abre

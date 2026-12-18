@@ -47,10 +47,13 @@ const BATTERY_TYPES = new Set(['intralaboral_a', 'intralaboral_b', 'extralaboral
  * @param {'A'|'B'|null} formType - forma asignada; solo decide si la persona tiene
  *   filas de las DOS formas (borrador de la forma anterior, "forma fantasma"):
  *   sin esto ganaba la última fila que devolviera Postgres, distinta en cada export.
- * @returns {{ totals: {intralaboral: string|null, extralaboral: string|null, estres: string|null}, detail: Object<string,string> }}
+ * @returns {{ totals: Object<string,string|null>, totalScores: Object<string,number|null>, detail: Object<string,string>, scores: Object<string,number> }}
  */
 function extractRisk(rows = [], formType = null) {
   const detail = {};
+  // Puntaje transformado (0-100) que se compara con el baremo; pedido Shaddai
+  // 2026-12-18 para ver qué tan cerca del corte quedó cada persona.
+  const scores = {};
   const tipos = new Set(rows.map(r => r.questionnaire_type));
   const ambas = tipos.has('intralaboral_a') && tipos.has('intralaboral_b');
   const descartar = ambas && (formType === 'A' || formType === 'B')
@@ -65,7 +68,11 @@ function extractRisk(rows = [], formType = null) {
     } catch (e) { continue; }
     if (!Array.isArray(parsed)) continue;
     for (const d of parsed) {
-      if (d && d.dimension && d.riskLevel) detail[d.dimension] = d.riskLevel;
+      if (d && d.dimension && d.riskLevel) {
+        detail[d.dimension] = d.riskLevel;
+        if (typeof d.transformedScore === 'number' && Number.isFinite(d.transformedScore)) scores[d.dimension] = d.transformedScore;
+        else delete scores[d.dimension];
+      }
     }
   }
   return {
@@ -74,7 +81,13 @@ function extractRisk(rows = [], formType = null) {
       extralaboral: detail[TOTALS.extralaboral] || null,
       estres: detail[TOTALS.estres] || null,
     },
+    totalScores: {
+      intralaboral: scores[TOTALS.intralaboral] ?? null,
+      extralaboral: scores[TOTALS.extralaboral] ?? null,
+      estres: scores[TOTALS.estres] ?? null,
+    },
     detail,
+    scores,
   };
 }
 

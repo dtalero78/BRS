@@ -589,7 +589,8 @@ router.get('/evaluation/:evaluationId', auth, async (req, res) => {
           hasResults: hasResults,
           overall_risk_level: overallRiskByParticipant[p.pe_id] || null,
           riskTotals: risk ? risk.totals : null,
-          ...(withDetail && risk ? { riskDetail: risk.detail } : {}),
+          riskTotalScores: risk ? risk.totalScores : null,
+          ...(withDetail && risk ? { riskDetail: risk.detail, riskScores: risk.scores } : {}),
           completionPercentage: 0,
           // Misma semántica que en GET /: pagada por prueba (pe.paid_at) o
           // evaluación liberada a mano por el admin (evaluations.paid).

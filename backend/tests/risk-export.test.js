@@ -33,4 +33,14 @@ describe('risk-export', () => {
     expect(b.detail.relacion_colaboradores).toBeUndefined();
     expect(extractRisk(rows, 'A').totals.intralaboral).toBe('riesgo_alto');
   });
+
+  test('devuelve el puntaje transformado junto al nivel', () => {
+    const r = extractRisk([
+      { questionnaire_type: 'intralaboral_a', results: [{ dimension: 'puntaje_total_intralaboral', riskLevel: 'riesgo_medio', transformedScore: 26.4 }, { dimension: 'claridad_rol', riskLevel: 'no_calculable', transformedScore: null }] },
+      { questionnaire_type: 'estres', results: [{ dimension: 'puntaje_total_estres', riskLevel: 'sin_riesgo', transformedScore: 0 }] },
+    ], 'A');
+    expect(r.totalScores).toEqual({ intralaboral: 26.4, extralaboral: null, estres: 0 });
+    expect(r.scores.claridad_rol).toBeUndefined();
+    expect(r.detail.claridad_rol).toBe('no_calculable');
+  });
 });
