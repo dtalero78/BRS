@@ -803,6 +803,7 @@ const ORG_TEXT_FIELDS = [
   { key: 'metodologiaInstrumento', group: 'Objetivos y Metodología', label: 'Metodología · Instrumento', kind: 'paragraph' },
   { key: 'procedimiento', group: 'Procedimientos', label: 'Procedimiento', kind: 'paragraphs', help: 'Un párrafo por línea.' },
   { key: 'criteriosInclusionExclusion', group: 'Procedimientos', label: 'Criterios de inclusión y exclusión', kind: 'paragraph' },
+  { key: 'planIntervencionComplemento', group: 'Plan de intervención', label: 'Propuesta complementaria de intervención', kind: 'paragraphs', help: 'Opcional. Se imprime después del plan de acción, en una sección propia. Un párrafo por línea. Las líneas que empiezan con un número ("1.", "2.1.") salen como títulos; una línea que termina en ":" (p. ej. "Acciones propuestas:") sale en negrita y las líneas siguientes, hasta el próximo título, como viñetas.' },
   { key: 'recomendaciones', group: 'Recomendaciones', label: 'Recomendaciones', kind: 'list', help: 'Una recomendación por línea (se numeran automáticamente).' },
   { key: 'intervencionPrioritaria', group: 'Recomendaciones', label: 'Intervención prioritaria', kind: 'paragraph' },
   { key: 'conclusiones', group: 'Conclusiones', label: 'Conclusiones', kind: 'paragraphs', help: 'Un párrafo por línea. La lista de dimensiones en mayor riesgo se agrega automáticamente antes del último párrafo.' },
@@ -879,6 +880,7 @@ function buildDefaultOrgTexts({ companyName = 'la organización', totalEvaluated
       SEGUIMIENTO_12_MESES,
       'Implementar estrategias de intervención diferenciadas por áreas, teniendo en cuenta las particularidades de cada grupo poblacional.'
     ],
+    planIntervencionComplemento: [],
     intervencionPrioritaria: 'Se entiende como intervención prioritaria aquella que se dirige a las dimensiones que presentan niveles de riesgo alto y muy alto en un porcentaje significativo de la población evaluada. Estas dimensiones requieren atención inmediata y acciones de intervención a corto plazo.',
     conclusiones: [
       `Se realizó la evaluación de riesgo psicosocial a ${totalEvaluated} trabajadores de ${empresa}, mediante la aplicación de la Batería de Instrumentos para la Evaluación de Factores de Riesgo Psicosocial del Ministerio de la Protección Social, en cumplimiento de la Resolución 2764 de 2022 (Art. 3).`,
@@ -989,7 +991,7 @@ function classifyGroupRisk(counts) {
   if (highPct >= 40) { tier = 'riesgo'; label = (c.riesgo_muy_alto || 0) > (c.riesgo_alto || 0) ? 'muy alto' : 'alto'; }
   else if (highPct >= 20 || predom === 'riesgo_medio' || predom === 'riesgo_alto' || predom === 'riesgo_muy_alto') { tier = 'medio'; label = 'medio'; }
   else { tier = 'favorable'; label = 'bajo'; }
-  return { tier, label, total, highPct: highPct.toFixed(1), lowPct: lowPct.toFixed(1) };
+  return { tier, label, total, highPct: highPct.toFixed(1), lowPct: lowPct.toFixed(1), predom };
 }
 
 function generateDimensionNarrative(dimKey, counts) {
@@ -1089,24 +1091,49 @@ function generateGroupDimensionsSummary(nombre, dims = []) {
 }
 
 // Two paragraphs (result + general analysis) matching the stress section style.
+// Distribución completa + por qué el grupo queda en ese nivel. Sin esto el
+// párrafo decía "riesgo medio" y la gráfica mostraba 8% en la barra "medio"
+// (Petroworks, dic-2026): el nivel del grupo sale del % en alto o muy alto, no
+// del % de personas en riesgo medio, y el texto no lo decía.
+function stressDistributionSentence(counts, r) {
+  const c = counts || {};
+  const pct = k => ((c[k] || 0) / r.total * 100).toFixed(1);
+  const dist = ` La distribución del grupo es: riesgo muy alto ${pct('riesgo_muy_alto')}%, alto ${pct('riesgo_alto')}%, medio ${pct('riesgo_medio')}%, bajo ${pct('riesgo_bajo')}% y sin riesgo ${pct('sin_riesgo')}%.`;
+  let porque = '';
+  if (r.tier === 'riesgo') {
+    porque = ` El grupo se califica en riesgo ${r.label} porque el 40% o más de las personas presenta riesgo alto o muy alto.`;
+  } else if (r.tier === 'medio') {
+    porque = Number(r.highPct) >= 20
+      ? ` El grupo se califica en riesgo medio porque el ${r.highPct}% de las personas presenta riesgo alto o muy alto (20% o más); esta calificación no corresponde al porcentaje de personas ubicadas en riesgo medio (${pct('riesgo_medio')}%).`
+      : ` El grupo se califica en riesgo medio porque el nivel con más personas es ${RISK_LEVEL_TEXT[r.predom] || r.predom}.`;
+  }
+  return dist + porque;
+}
+
+const RISK_LEVEL_TEXT = {
+  sin_riesgo: 'sin riesgo', riesgo_bajo: 'riesgo bajo', riesgo_medio: 'riesgo medio',
+  riesgo_alto: 'riesgo alto', riesgo_muy_alto: 'riesgo muy alto'
+};
+
 function generateStressAnalysis(counts, formLabel) {
   const r = classifyGroupRisk(counts);
   if (r.total === 0) return [];
   const suffix = formLabel ? ` (${formLabel})` : '';
+  const distribucion = stressDistributionSentence(counts, r);
   if (r.tier === 'riesgo') {
     return [
-      `El resultado obtenido${suffix} evidencia un nivel de riesgo ${r.label} en la sintomatología asociada al estrés, lo que indica la presencia de manifestaciones frecuentes o intensas posiblemente asociadas a las demandas del trabajo, la gestión del tiempo o la percepción de recursos insuficientes. El ${r.highPct}% del grupo se ubica en riesgo alto o muy alto. Esta intensidad puede afectar la concentración, la calidad del sueño, la regulación emocional y el desempeño.`,
+      `El resultado obtenido${suffix} evidencia un nivel de riesgo ${r.label} en la sintomatología asociada al estrés, lo que indica la presencia de manifestaciones frecuentes o intensas posiblemente asociadas a las demandas del trabajo, la gestión del tiempo o la percepción de recursos insuficientes. El ${r.highPct}% del grupo se ubica en riesgo alto o muy alto. Esta intensidad puede afectar la concentración, la calidad del sueño, la regulación emocional y el desempeño.${distribucion}`,
       `Este nivel de riesgo indica la necesidad de implementar acciones prioritarias para reducir la sobrecarga emocional y prevenir el estrés crónico, fortaleciendo estrategias de regulación emocional, manejo del tiempo, pausas activas y, cuando corresponda, ajustes organizacionales.`
     ];
   }
   if (r.tier === 'medio') {
     return [
-      `El resultado${suffix} ubica al grupo en un nivel de riesgo medio de estrés. Aunque no alcanza un nivel crítico, evidencia una carga emocional y mental persistente que puede manifestarse en cansancio frecuente, disminución de la concentración o sensación de sobrecarga. El ${r.highPct}% se ubica en riesgo alto o muy alto y el ${r.lowPct}% sin riesgo o en riesgo bajo.`,
+      `El resultado${suffix} ubica al grupo en un nivel de riesgo medio de estrés. Aunque no alcanza un nivel crítico, evidencia una carga emocional y mental persistente que puede manifestarse en cansancio frecuente, disminución de la concentración o sensación de sobrecarga. El ${r.highPct}% se ubica en riesgo alto o muy alto y el ${r.lowPct}% sin riesgo o en riesgo bajo.${distribucion}`,
       `Este nivel requiere una intervención preventiva —autocuidado, pausas activas y cargas laborales equilibradas— que permita evitar la progresión hacia niveles más altos de desgaste emocional.`
     ];
   }
   return [
-    `El resultado${suffix} ubica al grupo en un nivel de riesgo bajo de estrés: el ${r.lowPct}% se encuentra sin riesgo o en riesgo bajo, lo que indica que las manifestaciones de estrés se mantienen en niveles manejables.`,
+    `El resultado${suffix} ubica al grupo en un nivel de riesgo bajo de estrés: el ${r.lowPct}% se encuentra sin riesgo o en riesgo bajo, lo que indica que las manifestaciones de estrés se mantienen en niveles manejables.${distribucion}`,
     `Se recomienda mantener las estrategias de autocuidado y los factores protectores que sostienen este resultado, con seguimiento periódico dentro del sistema de vigilancia epidemiológica.`
   ];
 }

@@ -1035,6 +1035,13 @@ Pedido de una empresa (2026-11-23): "¿se pueden tener las preguntas que más ri
 - **Tablas con auto page-break**: `drawTable()` verifica espacio restante y redibuja headers en nueva página.
 - **Dona de género: la leyenda lleva el conteo** (`Femenino (61)`). `drawDonutChart` solo rotula dentro del arco las porciones > 0,4 rad (~6%); sin conteo en la leyenda, una porción chica parecía no existir (Alliance, 2026-12-18). Solo conteo, sin %: el párrafo de análisis divide por quienes respondieron y la dona incluye "Sin respuesta", así que dos % distintos en la misma página se contradecían.
 
+### Informe organizacional: resumen ejecutivo, propuesta del profesional y cifras explicadas (Petroworks, 2026-12-18)
+- **Resumen ejecutivo** (una página, después de la portada, `drawExecutiveSummary`): población por forma, % en riesgo alto/muy alto por factor, el nivel de riesgo de la empresa (Res. 2764) con la periodicidad, y hasta 8 dimensiones con ≥20% en alto/muy alto. No calcula nada nuevo: reúsa `aggResults`, `atRiskDimensions` y `companyRisk`.
+- **Propuesta complementaria de intervención**: campo editable `planIntervencionComplemento` (editor de textos del informe). Vacío por defecto = la sección no sale. Se imprime después del plan automático con formato deducido por línea (`drawPlanComplement`): `1.` / `2.1.` = títulos, línea que termina en `:` = etiqueta y las siguientes como viñetas, `Etiqueta corta: texto` = etiqueta en negrita. En el consolidado se toma el de la evaluación principal.
+- **Total sociodemográfico = evaluados**, no fichas. Alguien puede tener resultados sin ficha (Petroworks: 373 evaluados, 372 fichas) y el informe decía "373 participantes" y luego "de los 372". Ahora quien no tiene ficha cuenta como "Sin respuesta".
+- **n distinto entre factores de una misma forma** (Forma A intralaboral 77, extralaboral y estrés 78): `computeCompanyRiskLevel` devuelve `noCalculables` y la nota de la tabla lo explica (total no calculable por preguntas sin responder, Manual).
+- **Párrafo de estrés**: lleva la distribución completa y por qué el grupo queda en ese nivel. "Nivel medio" sale de ≥20% en alto/muy alto (o del nivel predominante), no del % en riesgo medio — la gráfica mostraba 8% en "medio" y el texto decía "riesgo medio" sin más.
+
 ## SISTEMA DE UI - FLOWLAYOUT
 
 ### Arquitectura de Layouts

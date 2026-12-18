@@ -380,6 +380,14 @@ router.post('/organizational', auth, async (req, res) => {
     const demographics = aggregateExtendedDemographics(fichaResponses);
     const aggResults = aggregateResultsByForm(allResults);
     const atRiskDimensions = getAtRiskDimensions(aggResults);
+    // Las fichas solo se leen de personas evaluadas, pero alguien puede tener
+    // resultados sin ficha (Petroworks, dic-2026: 373 evaluados, 372 fichas).
+    // El total de la sección sociodemográfica es la población evaluada: si no,
+    // el informe decía "373 participantes" en un párrafo y "de los 372" en el
+    // siguiente, y quien no tiene ficha no aparecía como "Sin respuesta".
+    if (aggResults.population.total > (demographics.total || 0)) {
+      demographics.total = aggResults.population.total;
+    }
 
     // Resolve editable report texts: defaults <- saved overrides <- inline (unsaved editor) overrides
     const defaultTexts = templates.buildDefaultOrgTexts({
@@ -1405,6 +1413,8 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
   // datos, no de Bogotá fijo. Se imprime en mayúsculas como el resto de la portada.
   const reportCity = (t.ciudad || templates.DEFAULT_REPORT_CITY).trim().toUpperCase();
   doc.text(`${reportCity}, ${months[now.getMonth()]} ${now.getFullYear()}`, { align: 'center' });
+
+  drawExecutiveSummary(doc, { evaluation, aggResults, atRiskDimensions, companyRisk, m, pageW });
 
   // ==========================================================
   // DESCRIPCIÓN DE LA EMPRESA
@@ -2526,6 +2536,8 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
     doc.moveDown(0.6);
   });
 
+  drawPlanComplement(doc, t.planIntervencionComplemento, { m, pageW });
+
   // ==========================================================
   // RECOMENDACIONES
   // ==========================================================
@@ -2686,11 +2698,184 @@ function drawCompanyRiskLevel(doc, companyRisk, { m, pageW }) {
   if (companyRisk.sinForma > 0) {
     notas.push(`${companyRisk.sinForma} ${companyRisk.sinForma === 1 ? 'persona respondió' : 'personas respondieron'} extralaboral o estrés sin cuestionario intralaboral; sin la forma no se puede asignar su baremo, por lo que no entra en esta tabla.`);
   }
+  // Por qué un total no es calculable, según el Manual: en intra y extra basta
+  // una dimensión incompleta; en estrés se exigen las 31 preguntas.
+  const motivo = {
+    intra: 'intralaboral (preguntas sin responder en alguna dimensión; el Manual exige todas las respuestas de cada dimensión, salvo una omisión en las que la admiten)',
+    extra: 'extralaboral (preguntas sin responder en alguna dimensión; el Manual exige todas las respuestas de cada dimensión, salvo una omisión en características de la vivienda)',
+    estres: 'estrés (alguna de las 31 preguntas sin responder; el Manual exige todas)',
+  };
+  for (const form of ['A', 'B']) {
+    const nc = (companyRisk.noCalculables || {})[form] || {};
+    const partes = ['intra', 'extra', 'estres'].filter(k => nc[k] > 0)
+      .map(k => `${nc[k]} ${nc[k] === 1 ? 'persona' : 'personas'} en ${motivo[k]}`);
+    if (partes.length === 0) continue;
+    const total = ['intra', 'extra', 'estres'].reduce((s, k) => s + (nc[k] || 0), 0);
+    const quien = total === 1
+      ? 'Esa persona respondió el cuestionario y entra en los demás factores, salvo el general'
+      : 'Esas personas respondieron el cuestionario y entran en los demás factores, salvo el general';
+    notas.push(`Forma ${form}: puntaje total no calculable para ${partes.join('; ')}. ${quien}; por eso el número de personas puede variar entre factores de una misma forma.`);
+  }
   if (companyRisk.excluidos > 0) {
     notas.push(`${companyRisk.excluidos} ${companyRisk.excluidos === 1 ? 'persona tiene' : 'personas tienen'} resultados calculados con una versión anterior de la plataforma que no permite establecer el puntaje bruto total con el factor oficial; no ${companyRisk.excluidos === 1 ? 'entra' : 'entran'} en los factores afectados. Recalcular sus resultados las incluye.`);
   }
   ensureSpace(doc, 40);
   doc.text(notas.join(' '), m, doc.y, { width: pageW, align: 'justify' });
+}
+
+/**
+ * Resumen ejecutivo (una página, después de la portada). Pedido de Petroworks
+ * (dic-2026): quien recibe el informe en la empresa no lee 70 páginas. Solo
+ * reúne cifras que el informe ya calcula más adelante; no introduce ninguna.
+ */
+function drawExecutiveSummary(doc, { evaluation, aggResults, atRiskDimensions, companyRisk, m, pageW }) {
+  const pop = aggResults.population || {};
+  if (!pop.total) return;
+  doc.addPage();
+  drawSectionBanner(doc, m, doc.y, pageW, 'RESUMEN EJECUTIVO');
+  doc.y += 40;
+  doc.moveDown(0.3);
+  doc.x = m;
+
+  const sub = (txt) => {
+    doc.moveDown(0.5);
+    doc.fontSize(10.5).fillColor('#1E40AF').font('Helvetica-Bold').text(txt, m, doc.y, { width: pageW });
+    doc.moveDown(0.25);
+    doc.fontSize(9).fillColor('#374151').font('Helvetica');
+  };
+  const pctAlto = (counts) => {
+    const total = sumCounts(counts || {});
+    if (!total) return null;
+    return (((counts.riesgo_alto || 0) + (counts.riesgo_muy_alto || 0)) / total * 100).toFixed(1);
+  };
+
+  doc.fontSize(9).fillColor('#374151').font('Helvetica');
+  const formas = [pop.formaA ? `Forma A: ${pop.formaA}` : null, pop.formaB ? `Forma B: ${pop.formaB}` : null].filter(Boolean).join('; ');
+  doc.text(`Se evaluaron ${pop.total} trabajadores de ${evaluation.company_name}${formas ? ` (${formas})` : ''} con la Batería de Instrumentos para la Evaluación de Factores de Riesgo Psicosocial del Ministerio de la Protección Social. Este resumen reúne los resultados principales; el detalle, la metodología y el plan de intervención están en las secciones siguientes.`, m, doc.y, { width: pageW, align: 'justify' });
+
+  // Distribución por factor (A + B)
+  const intra = {};
+  for (const level of RISK_ORDER) intra[level] = (aggResults.intralaboralA.overall[level] || 0) + (aggResults.intralaboralB.overall[level] || 0);
+  const factores = [
+    ['Condiciones intralaborales', pctAlto(intra)],
+    ['Condiciones extralaborales', pctAlto(aggResults.extralaboral.general.overall)],
+    ['Síntomas de estrés', pctAlto(aggResults.estres.general)],
+  ].filter(([, v]) => v != null);
+  if (factores.length > 0) {
+    sub('Trabajadores en riesgo alto o muy alto, por factor');
+    doc.text(factores.map(([n, v]) => `${n}: ${v.replace('.', ',')}%`).join('   ·   '), m, doc.y, { width: pageW });
+  }
+
+  // Nivel de riesgo de la empresa (Res. 2764/2022, art. 3)
+  if (companyRisk && companyRisk.rows.length > 0) {
+    sub('Nivel de riesgo psicosocial de la empresa (Resolución 2764 de 2022, art. 3)');
+    const fmt = n => String(n.toFixed(1)).replace('.', ',');
+    const endY = drawTable(doc, m, doc.y, pageW, [
+      { label: 'Factor', width: 0.40 },
+      { label: 'Forma', width: 0.14, align: 'center' },
+      { label: 'Puntaje transformado', width: 0.22, align: 'center' },
+      { label: 'Nivel de riesgo', width: 0.24, align: 'center' },
+    ], companyRisk.rows.map(r => [
+      COMPANY_FACTOR_LABELS[r.factor], `Forma ${r.form}`, fmt(r.score), (RISK_LABELS[r.level] || r.level).toUpperCase(),
+    ]), { fontSize: 8, rowHeight: 15 });
+    doc.y = endY + 6;
+    doc.x = m;
+    doc.fontSize(9).fillColor('#374151').font('Helvetica');
+    if (companyRisk.periodicity === 'anual') {
+      doc.text('Periodicidad de la próxima evaluación: ANUAL (el nivel intralaboral de al menos una forma es alto o muy alto).', m, doc.y, { width: pageW });
+    } else if (companyRisk.periodicity === 'bienal') {
+      doc.text('Periodicidad de la próxima evaluación: CADA DOS AÑOS (el nivel intralaboral de ninguna forma es alto o muy alto).', m, doc.y, { width: pageW });
+    }
+  }
+
+  // Dimensiones priorizadas
+  const prioritarias = (atRiskDimensions || []).filter(d => d.highRiskPct >= 20).slice(0, 8);
+  sub('Dimensiones priorizadas para intervención');
+  if (prioritarias.length === 0) {
+    doc.text('Ninguna dimensión intralaboral o extralaboral tiene un 20% o más de trabajadores en riesgo alto o muy alto.', m, doc.y, { width: pageW });
+  } else {
+    const formaTxt = f => f === 'TODOS' ? 'Extralaboral' : `Intralaboral ${f === 'A y B' ? 'A y B' : f}`;
+    const endY = drawTable(doc, m, doc.y, pageW, [
+      { label: 'Dimensión', width: 0.52 },
+      { label: 'Cuestionario', width: 0.26, align: 'center' },
+      { label: '% riesgo alto o muy alto', width: 0.22, align: 'center' },
+    ], prioritarias.map(d => [
+      templates.DIMENSION_DISPLAY_NAMES[d.dimension] || d.dimension,
+      formaTxt(d.form),
+      `${String(d.highRiskPct.toFixed(1)).replace('.', ',')}%`,
+    ]), { fontSize: 8, rowHeight: 15 });
+    doc.y = endY + 6;
+    doc.x = m;
+    doc.fontSize(8).fillColor('#6B7280').font('Helvetica')
+      .text('Se listan hasta 8 dimensiones con 20% o más de trabajadores en riesgo alto o muy alto, de mayor a menor.', m, doc.y, { width: pageW });
+  }
+}
+
+/**
+ * Propuesta complementaria de intervención (campo editable
+ * 'planIntervencionComplemento'). La escribe el profesional; se imprime tal
+ * cual, con un formato mínimo deducido de cada línea:
+ *  - "1. TÍTULO" / "2.1. Subtítulo" -> títulos;
+ *  - línea que termina en ":" -> etiqueta en negrita, y las líneas siguientes
+ *    (hasta el próximo título o etiqueta) van como viñetas;
+ *  - "Etiqueta corta: texto" -> etiqueta en negrita + texto;
+ *  - "- texto" -> viñeta; lo demás, párrafo.
+ */
+function drawPlanComplement(doc, lineas, { m, pageW }) {
+  const items = Array.isArray(lineas) ? lineas.map(l => String(l).trim()).filter(Boolean) : [];
+  if (items.length === 0) return;
+  doc.addPage();
+  drawSectionBanner(doc, m, doc.y, pageW, 'PROPUESTA COMPLEMENTARIA DE INTERVENCIÓN');
+  doc.y += 40;
+  doc.moveDown(0.5);
+  let enLista = false;
+  items.forEach(linea => {
+    doc.x = m;
+    // Título: "1.", "2.1.", "2.1" con segmentos de 1-2 dígitos y texto que
+    // empieza en mayúscula. Así "1.200 trabajadores…" o "3.5 horas…" siguen
+    // siendo párrafos.
+    const titulo = linea.length <= 140 && linea.match(/^(\d{1,2}(?:\.\d{1,2})+\.?|\d{1,2}\.)\s+([¿¡"“(]?\p{Lu}.*)$/u);
+    if (titulo) {
+      enLista = false;
+      const nivel = titulo[1].replace(/\.$/, '').split('.').length;
+      ensureSpace(doc, 60);
+      doc.moveDown(nivel === 1 ? 0.6 : 0.4);
+      doc.fontSize(nivel === 1 ? 11 : 10).fillColor(nivel === 1 ? '#1E40AF' : '#1F2937').font('Helvetica-Bold')
+        .text(linea, m, doc.y, { width: pageW });
+      doc.moveDown(0.25);
+      return;
+    }
+    const viñetaExplicita = linea.startsWith('- ') || linea.startsWith('• ');
+    if (!viñetaExplicita && linea.endsWith(':') && linea.length <= 80) {
+      enLista = true;
+      ensureSpace(doc, 40);
+      doc.moveDown(0.2);
+      doc.fontSize(9.5).fillColor('#1F2937').font('Helvetica-Bold').text(linea, m, doc.y, { width: pageW });
+      doc.moveDown(0.15);
+      return;
+    }
+    // "Etiqueta: texto" solo fuera de una lista: dentro de "Acciones
+    // propuestas:" una acción con dos puntos sigue siendo viñeta.
+    const etiqueta = !viñetaExplicita && !enLista && linea.match(/^([^:]{3,40}):\s+(\S.*)$/);
+    if (etiqueta) {
+      ensureSpace(doc, 30);
+      doc.fontSize(9.5).fillColor('#1F2937').font('Helvetica-Bold').text(`${etiqueta[1]}: `, m, doc.y, { width: pageW, continued: true, align: 'justify' });
+      doc.font('Helvetica').fillColor('#374151').text(etiqueta[2], { width: pageW, align: 'justify' });
+      doc.moveDown(0.3);
+      return;
+    }
+    const viñeta = viñetaExplicita;
+    ensureSpace(doc, 24);
+    doc.fontSize(9.5).font('Helvetica').fillColor('#374151');
+    if (viñeta || enLista) {
+      const texto = viñeta ? linea.slice(2).trim() : linea;
+      doc.text(`•  ${texto}`, m + 10, doc.y, { width: pageW - 10, align: 'justify' });
+      doc.moveDown(0.15);
+    } else {
+      doc.text(linea, m, doc.y, { width: pageW, align: 'justify' });
+      doc.moveDown(0.35);
+    }
+  });
 }
 
 function fmtDate(d) {

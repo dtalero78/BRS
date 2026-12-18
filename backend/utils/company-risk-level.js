@@ -59,9 +59,13 @@ function transform(raw, factor) {
 const INCONSISTENTE = Symbol('inconsistente');
 function totalRaw(row, dimension, factor) {
   const parsed = typeof row.results === 'string' ? JSON.parse(row.results) : (row.results || []);
-  if (!Array.isArray(parsed)) return null;
+  // Sin fila de total (el primer motor, sep-2025 a feb-2026, no la escribía):
+  // tampoco se puede usar, pero NO es "no calculable por preguntas sin
+  // responder". Se trata como resultado de una versión anterior.
+  if (!Array.isArray(parsed)) return INCONSISTENTE;
   const item = parsed.find(r => r && r.dimension === dimension);
-  const raw = item ? item.rawScore : null;
+  if (!item) return INCONSISTENTE;
+  const raw = item.rawScore;
   if (!(typeof raw === 'number' && Number.isFinite(raw))) return null;
   const stored = item.transformedScore;
   if (typeof stored === 'number' && Math.abs((raw / factor) * 100 - stored) > 0.06) return INCONSISTENTE;
@@ -77,7 +81,7 @@ function levelFor(values, factor, baremo) {
 
 /**
  * @param {Array<{participant_evaluation_id, questionnaire_type, results}>} allResults
- * @returns {{ rows: Array<{factor, form, n, avgRaw, score, level}>, periodicity: 'anual'|'bienal'|null, sinForma: number, excluidos: number }}
+ * @returns {{ rows: Array<{factor, form, n, avgRaw, score, level}>, periodicity: 'anual'|'bienal'|null, sinForma: number, excluidos: number, noCalculables: {A: {intra, extra, estres}, B: {intra, extra, estres}} }}
  */
 function computeCompanyRiskLevel(allResults = []) {
   const byPe = new Map();
@@ -85,6 +89,9 @@ function computeCompanyRiskLevel(allResults = []) {
     const pe = row.participant_evaluation_id;
     if (!byPe.has(pe)) byPe.set(pe, {});
     const p = byPe.get(pe);
+    if (!p.has) p.has = new Set();
+    const tipo = row.questionnaire_type;
+    p.has.add(tipo.startsWith('intralaboral') ? 'intra' : tipo === 'extralaboral' ? 'extra' : tipo);
     if (row.questionnaire_type === 'intralaboral_a') { p.form = 'A'; p.intra = totalRaw(row, 'puntaje_total_intralaboral', FACTORS.intra.A); }
     else if (row.questionnaire_type === 'intralaboral_b') { p.form = 'B'; p.intra = totalRaw(row, 'puntaje_total_intralaboral', FACTORS.intra.B); }
     else if (row.questionnaire_type === 'extralaboral') p.extra = totalRaw(row, 'puntaje_total_extralaboral', FACTORS.extra);
@@ -96,14 +103,25 @@ function computeCompanyRiskLevel(allResults = []) {
   for (const p of byPe.values()) {
     let alguno = false;
     for (const k of ['intra', 'extra', 'estres']) {
-      if (p[k] === INCONSISTENTE) { p[k] = null; alguno = true; }
+      if (p[k] === INCONSISTENTE) { p[k] = null; alguno = true; if (!p.inc) p.inc = new Set(); p.inc.add(k); }
     }
     if (alguno) excluidos++;
   }
 
   const buckets = { A: { intra: [], extra: [], estres: [], general: [] }, B: { intra: [], extra: [], estres: [], general: [] } };
   let sinForma = 0;
+  // Personas que respondieron el cuestionario pero cuyo total es "no
+  // calculable" (alguna dimensión con preguntas sin responder, Manual). Sin
+  // esta cuenta, la tabla mostraba n distintos por factor dentro de la misma
+  // forma (Petroworks: Forma A intralaboral 77, extralaboral y estrés 78) sin
+  // ninguna explicación.
+  const noCalculables = { A: { intra: 0, extra: 0, estres: 0 }, B: { intra: 0, extra: 0, estres: 0 } };
   for (const p of byPe.values()) {
+    if (p.form) {
+      for (const k of ['intra', 'extra', 'estres']) {
+        if (p.has.has(k) && p[k] == null && !(p.inc && p.inc.has(k))) noCalculables[p.form][k]++;
+      }
+    }
     // Sin intralaboral no se sabe qué baremo de extralaboral y estrés le toca
     // (jefes o auxiliares): esa persona no entra en el nivel por forma.
     if (!p.form) {
@@ -131,7 +149,7 @@ function computeCompanyRiskLevel(allResults = []) {
   const periodicity = intraRows.length === 0 ? null
     : intraRows.some(r => HIGH.has(r.level)) ? 'anual' : 'bienal';
 
-  return { rows, periodicity, sinForma, excluidos };
+  return { rows, periodicity, sinForma, excluidos, noCalculables };
 }
 
 module.exports = { computeCompanyRiskLevel, FACTORS };
