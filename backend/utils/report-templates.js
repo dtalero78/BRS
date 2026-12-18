@@ -834,6 +834,11 @@ function buildCoverageText({ convocados = 0, evaluados = 0, noAutorizaron = 0 } 
   return `Cobertura de la medición: de las ${convocados} personas convocadas, ${evaluados} conforman la población evaluada y analizada en este informe; ${partes.join(', y ')}. Los resultados corresponden únicamente a la población evaluada.`;
 }
 
+// Recomendación por defecto de seguimiento. El informe la reemplaza por la
+// periodicidad que sale del nivel de riesgo de la empresa (Res. 2764/2022 art. 3,
+// ver company-risk-level.js); si el evaluador la editó, se respeta su texto.
+const SEGUIMIENTO_12_MESES = 'Realizar evaluaciones de seguimiento cada 12 meses para monitorear la evolución de los indicadores de riesgo.';
+
 function buildDefaultOrgTexts({ companyName = 'la organización', totalEvaluated = 0, city = '' } = {}) {
   const empresa = companyName || 'la organización';
   return {
@@ -871,7 +876,7 @@ function buildDefaultOrgTexts({ companyName = 'la organización', totalEvaluated
       `Implementar un programa de vigilancia epidemiológica en riesgo psicosocial para los funcionarios de ${empresa}, de acuerdo con la Resolución 2764 de 2022.`,
       'Abordar de manera prioritaria las dimensiones que presentan niveles de riesgo alto y muy alto, mediante intervenciones tanto a nivel organizacional como individual.',
       'Diseñar programas de promoción y prevención orientados a fortalecer los factores protectores identificados y disminuir los factores de riesgo.',
-      'Realizar evaluaciones de seguimiento cada 12 meses para monitorear la evolución de los indicadores de riesgo.',
+      SEGUIMIENTO_12_MESES,
       'Implementar estrategias de intervención diferenciadas por áreas, teniendo en cuenta las particularidades de cada grupo poblacional.'
     ],
     intervencionPrioritaria: 'Se entiende como intervención prioritaria aquella que se dirige a las dimensiones que presentan niveles de riesgo alto y muy alto en un porcentaje significativo de la población evaluada. Estas dimensiones requieren atención inmediata y acciones de intervención a corto plazo.',
@@ -1387,6 +1392,7 @@ module.exports = {
   generateFormGeneralAnalysis,
   generateStressAnalysis,
   generateGroupDimensionsSummary,
+  SEGUIMIENTO_12_MESES,
   SOFI_DIMENSIONS,
   SOFI_INDEX_KEY,
   SOFI_LEVELS,

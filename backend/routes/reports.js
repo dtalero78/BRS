@@ -6,6 +6,7 @@ const { auth, getOwnedCompanyIds, isSuperAdmin } = require('../middleware/auth')
 const { REQUIRE_PAID_EVALUATION } = require('../config/brand');
 const { analyzeItemRisk } = require('../utils/item-risk-analysis');
 const { buildAnswersAnnex } = require('../utils/answers-annex');
+const { computeCompanyRiskLevel } = require('../utils/company-risk-level');
 const { drawPieChart, drawBarChart, drawHorizontalBarChart, drawGroupedBarChart, drawTable, createRiskSeries, drawDonutChart, drawSemicircleGauge, drawSimpleRiskBars, drawStackedRiskBars, measureStackedRiskBars, drawColorCodedRiskTable, drawRiskPrioritizationMatrix, drawSectionBanner, RISK_COLORS, RISK_ORDER, RISK_LABELS, SOFI_ORDER, SOFI_COLORS, SOFI_LABELS } = require('../utils/pdf-charts');
 const { aggregateDemographics, aggregateExtendedDemographics, aggregateResultsByForm, summarizeSofi, getAtRiskDimensions, aggregateStressTypology, buildRiskPrioritizationMatrix, aggregateResultsByArea, aggregateResultsByCargo, buildDemandasPorCargo, resolveFicha, sumCounts } = require('../utils/report-data-aggregator');
 const templates = require('../utils/report-templates');
@@ -452,6 +453,7 @@ router.post('/organizational', auth, async (req, res) => {
       // secciones por ciudad/departamento repetían lo mismo cortado por otro eje
       // y la empresa pidió quitarlas (Petroworks, 2026-12-17).
       omitirSedes: esConsolidado,
+      companyRisk: computeCompanyRiskLevel(allResults),
       evaluacionesOmitidas
     });
 
@@ -1169,7 +1171,7 @@ function drawEvaluatorSignature(doc, evaluator, pageW, m) {
   }
 }
 
-function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, atRiskDimensions, stressTypology, riskMatrix, areaResults, demandasPorCargo, totalParticipants, completedParticipants, evaluator, texts, itemRisk, declinedParticipants = 0, evaluationGroups = [], evaluacionesOmitidas = [], omitirSedes = false }) {
+function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, atRiskDimensions, stressTypology, riskMatrix, areaResults, demandasPorCargo, totalParticipants, completedParticipants, evaluator, texts, itemRisk, declinedParticipants = 0, evaluationGroups = [], evaluacionesOmitidas = [], omitirSedes = false, companyRisk = null }) {
   const m = doc.page.margins.left;
   const pageW = doc.page.width - m * 2;
   const t = texts || templates.buildDefaultOrgTexts({ companyName: evaluation.company_name, totalEvaluated: aggResults.population.total });
@@ -2536,7 +2538,15 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
   doc.text('Con base en los resultados obtenidos se recomienda:', { width: pageW, align: 'justify' });
   doc.moveDown(0.5);
 
-  const priorities = Array.isArray(t.recomendaciones) ? t.recomendaciones.filter(Boolean) : [];
+  // El "cada 12 meses" de la plantilla contradecía la periodicidad legal de la
+  // sección de nivel de riesgo (cada dos años con riesgo medio/bajo).
+  const seguimiento = companyRisk && companyRisk.periodicity === 'anual'
+    ? 'Realizar la evaluación de factores de riesgo psicosocial de forma anual, conforme al artículo 3 de la Resolución 2764 de 2022, por el nivel de riesgo intralaboral identificado (ver "Nivel de riesgo psicosocial de la empresa").'
+    : companyRisk && companyRisk.periodicity === 'bienal'
+      ? 'Realizar la evaluación de factores de riesgo psicosocial cada dos años, conforme al artículo 3 de la Resolución 2764 de 2022, por el nivel de riesgo intralaboral identificado (ver "Nivel de riesgo psicosocial de la empresa"), o de forma anual si se identifican efectos negativos en la salud, el bienestar o el trabajo.'
+      : null;
+  const priorities = (Array.isArray(t.recomendaciones) ? t.recomendaciones.filter(Boolean) : [])
+    .map(p => (seguimiento && p.trim() === templates.SEGUIMIENTO_12_MESES ? seguimiento : p));
   priorities.forEach((p, i) => {
     ensureSpace(doc, 30);
     doc.fontSize(10).fillColor('#374151').font('Helvetica');
@@ -2561,6 +2571,11 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
       doc.text(`  • ${name} (${d.highRiskPct.toFixed(0)}% en riesgo alto/muy alto)`, { width: pageW });
     });
   }
+
+  // ==========================================================
+  // NIVEL DE RIESGO PSICOSOCIAL DE LA EMPRESA (Res. 2764/2022, art. 3)
+  // ==========================================================
+  drawCompanyRiskLevel(doc, companyRisk, { m, pageW });
 
   // ==========================================================
   // CONCLUSIONES
@@ -2599,6 +2614,83 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
 
   // Signature
   drawEvaluatorSignature(doc, evaluator, pageW, m);
+}
+
+const COMPANY_FACTOR_LABELS = {
+  intra: 'Intralaboral',
+  extra: 'Extralaboral',
+  estres: 'Estrés',
+  general: 'General (intralaboral + extralaboral)',
+};
+
+/**
+ * Sección "Nivel de riesgo psicosocial de la empresa": el nivel de cada factor
+ * por forma (promedio del puntaje bruto → transformado → baremo) y la
+ * periodicidad de la próxima evaluación que de ahí se deriva (art. 3 de la
+ * Res. 2764/2022). Ver utils/company-risk-level.js.
+ */
+function drawCompanyRiskLevel(doc, companyRisk, { m, pageW }) {
+  if (!companyRisk || companyRisk.rows.length === 0) return;
+  doc.addPage();
+  drawSectionBanner(doc, m, doc.y, pageW, 'NIVEL DE RIESGO PSICOSOCIAL DE LA EMPRESA');
+  doc.y += 40;
+  doc.moveDown(0.5);
+  doc.x = m;
+  doc.fontSize(10).fillColor('#374151').font('Helvetica');
+  doc.text('De acuerdo con el parágrafo del artículo 3 de la Resolución 2764 de 2022, el nivel de riesgo psicosocial de la empresa se establece con el promedio del puntaje bruto total de los trabajadores, transformado con la fórmula del Manual del Usuario de la Batería y comparado con los baremos; el nivel intralaboral se calcula por separado para la Forma A (cargos de nivel técnico, profesional y directivo) y la Forma B (cargos de nivel auxiliar y operativo). Para el extralaboral, el estrés y el puntaje general, este informe aplica el mismo procedimiento con el baremo del grupo ocupacional que corresponde a cada forma.', m, doc.y, { width: pageW, align: 'justify' });
+  doc.moveDown(0.4);
+  doc.text('Este es el nivel de riesgo de la empresa. Los párrafos de las secciones por factor describen otra cosa: cómo se distribuyen los trabajadores entre los niveles de riesgo.', m, doc.y, { width: pageW, align: 'justify' });
+  doc.moveDown(0.8);
+
+  const fmt = n => String(n.toFixed(1)).replace('.', ',');
+  const rows = companyRisk.rows.map(r => [
+    COMPANY_FACTOR_LABELS[r.factor],
+    `Forma ${r.form}`,
+    String(r.n),
+    fmt(r.score),
+    (RISK_LABELS[r.level] || r.level).toUpperCase(),
+  ]);
+  const endY = drawTable(doc, m, doc.y, pageW, [
+    { label: 'Factor', width: 0.36 },
+    { label: 'Forma', width: 0.12, align: 'center' },
+    { label: 'Personas', width: 0.14, align: 'center' },
+    { label: 'Puntaje transformado', width: 0.18, align: 'center' },
+    { label: 'Nivel de riesgo', width: 0.20, align: 'center' },
+  ], rows, { fontSize: 9 });
+  doc.y = endY + 16;
+  doc.x = m;
+
+  const intra = companyRisk.rows.filter(r => r.factor === 'intra');
+  if (companyRisk.periodicity) {
+    ensureSpace(doc, 150);
+    doc.fontSize(11).fillColor('#1F2937').font('Helvetica-Bold');
+    doc.text('Periodicidad de la próxima evaluación', m, doc.y, { width: pageW });
+    doc.moveDown(0.4);
+    const describe = r => `Forma ${r.form}: ${(RISK_LABELS[r.level] || r.level).toLowerCase()}`;
+    const niveles = intra.map(describe).join('; ');
+    doc.fontSize(10).fillColor('#374151').font('Helvetica');
+    if (companyRisk.periodicity === 'anual') {
+      const altasList = intra.filter(r => r.level === 'riesgo_alto' || r.level === 'riesgo_muy_alto').map(r => `la Forma ${r.form}`);
+      const altas = altasList.join(' y ');
+      doc.text(`El nivel de riesgo psicosocial intralaboral de la empresa es: ${niveles}. Como ${altas} ${altasList.length > 1 ? 'se ubican' : 'se ubica'} en riesgo alto o muy alto, conforme al artículo 3 de la Resolución 2764 de 2022 la evaluación de factores de riesgo psicosocial debe realizarse de forma ANUAL, enmarcada en el sistema de vigilancia epidemiológica de factores de riesgo psicosocial, y se requiere intervención en la fuente de forma inmediata.`, m, doc.y, { width: pageW, align: 'justify' });
+    } else {
+      doc.text(`El nivel de riesgo psicosocial intralaboral de la empresa es: ${niveles}. Al no ubicarse ninguna forma en riesgo alto o muy alto, conforme al artículo 3 de la Resolución 2764 de 2022 la evaluación de factores de riesgo psicosocial debe realizarse CADA DOS AÑOS, con intervención tanto en la fuente como en el trabajador. Si se identifican factores de riesgo que estén causando efectos negativos en la salud, el bienestar o el trabajo, la evaluación debe realizarse de forma anual.`, m, doc.y, { width: pageW, align: 'justify' });
+    }
+    doc.moveDown(0.5);
+    doc.text('La periodicidad se cuenta a partir del inicio de la ejecución de las acciones de intervención y control.', m, doc.y, { width: pageW, align: 'justify' });
+    doc.moveDown(0.5);
+  }
+
+  doc.fontSize(8).fillColor('#6B7280').font('Helvetica');
+  const notas = ['Nota: cada factor incluye a las personas con el puntaje total de ese cuestionario calculable; el general solo a quienes tienen calculables tanto el intralaboral como el extralaboral. La periodicidad la determina únicamente el factor intralaboral.'];
+  if (companyRisk.sinForma > 0) {
+    notas.push(`${companyRisk.sinForma} ${companyRisk.sinForma === 1 ? 'persona respondió' : 'personas respondieron'} extralaboral o estrés sin cuestionario intralaboral; sin la forma no se puede asignar su baremo, por lo que no entra en esta tabla.`);
+  }
+  if (companyRisk.excluidos > 0) {
+    notas.push(`${companyRisk.excluidos} ${companyRisk.excluidos === 1 ? 'persona tiene' : 'personas tienen'} resultados calculados con una versión anterior de la plataforma que no permite establecer el puntaje bruto total con el factor oficial; no ${companyRisk.excluidos === 1 ? 'entra' : 'entran'} en los factores afectados. Recalcular sus resultados las incluye.`);
+  }
+  ensureSpace(doc, 40);
+  doc.text(notas.join(' '), m, doc.y, { width: pageW, align: 'justify' });
 }
 
 function fmtDate(d) {
