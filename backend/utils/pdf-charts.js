@@ -615,7 +615,11 @@ function drawDonutChart(doc, cx, cy, outerRadius, innerRadius, data, options = {
       doc.save();
       doc.rect(lx, legendY, 8, 8).fillColor(slice.color).fill();
       doc.fontSize(7).fillColor('#374151').font('Helvetica');
-      doc.text(slice.label, lx + 10, legendY, { width: 80 });
+      // Conteo en la leyenda: una porción menor a ~6% no lleva rótulo dentro
+      // del arco, y sin esto el grupo parecía no existir (Alliance, 2026-12-18:
+      // 61 mujeres y la psicóloga leyó "no muestra femenino"). Solo el conteo:
+      // el % ya lo da el párrafo de análisis, que divide por quienes respondieron.
+      doc.text(`${slice.label} (${slice.value})`, lx + 10, legendY, { width: 80, height: 9, ellipsis: true });
       doc.restore();
       lx += 90;
     });

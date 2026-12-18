@@ -1033,6 +1033,7 @@ Pedido de una empresa (2026-11-23): "¿se pueden tener las preguntas que más ri
 - **switchToPage + addPage bug**: Al usar `switchToPage()` y luego `doc.text()`, PDFKit crea páginas extras. Solución: monkey-patch `doc.addPage = () => doc` durante loops de footer/TOC backfill, restaurar después.
 - **Gráficas SVG path**: Pie charts usan `doc.path()` con arcos SVG (`M`, `L`, `A`, `Z`). Bar charts usan `doc.rect()` con efecto 3D (caras lateral/superior con `darkenColor`/`lightenColor`).
 - **Tablas con auto page-break**: `drawTable()` verifica espacio restante y redibuja headers en nueva página.
+- **Dona de género: la leyenda lleva el conteo** (`Femenino (61)`). `drawDonutChart` solo rotula dentro del arco las porciones > 0,4 rad (~6%); sin conteo en la leyenda, una porción chica parecía no existir (Alliance, 2026-12-18). Solo conteo, sin %: el párrafo de análisis divide por quienes respondieron y la dona incluye "Sin respuesta", así que dos % distintos en la misma página se contradecían.
 
 ## SISTEMA DE UI - FLOWLAYOUT
 
