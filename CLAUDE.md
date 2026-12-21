@@ -1041,6 +1041,8 @@ Pedido de una empresa (2026-11-23): "¿se pueden tener las preguntas que más ri
 - **Total sociodemográfico = evaluados**, no fichas. Alguien puede tener resultados sin ficha (Petroworks: 373 evaluados, 372 fichas) y el informe decía "373 participantes" y luego "de los 372". Ahora quien no tiene ficha cuenta como "Sin respuesta".
 - **n distinto entre factores de una misma forma** (Forma A intralaboral 77, extralaboral y estrés 78): `computeCompanyRiskLevel` devuelve `noCalculables` y la nota de la tabla lo explica (total no calculable por preguntas sin responder, Manual).
 - **Orden del cierre** (Petroworks, 2026-12-21): CONCLUSIONES (con "Nivel de riesgo psicosocial de la empresa" como subtítulo, ya no sección propia) → RECOMENDACIONES → PLAN DE ACCIÓN (+ propuesta complementaria) → firma. La firma cierra el informe y lleva `ensureSpace` para no partirse entre páginas.
+- **Firma del evaluador** (`drawEvaluatorSignature`): se ubica con el alto real de la imagen (`doc.openImage`), en orden firma → línea → nombre. Antes bajaba con `moveDown`, que depende del tamaño de letra vigente: tras texto de 9-10 pt la imagen (hasta 65 pt) quedaba encima del nombre (Petroworks, 2026-12-21).
+- **Nada de "●" en PDFKit**: la Helvetica estándar no lo tiene, salía "%Ï" y descuadraba el texto (leyenda de niveles del informe individual). Los puntos de color se dibujan con `doc.circle`.
 - **Párrafo de estrés**: lleva la distribución completa y por qué el grupo queda en ese nivel. "Nivel medio" sale de ≥20% en alto/muy alto (o del nivel predominante), no del % en riesgo medio — la gráfica mostraba 8% en "medio" y el texto decía "riesgo medio" sin más.
 
 ## SISTEMA DE UI - FLOWLAYOUT

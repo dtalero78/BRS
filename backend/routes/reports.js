@@ -988,7 +988,13 @@ function generateIndividualPDF(doc, { participant, demo, resultsByType, ficha, e
     doc.fontSize(10).fillColor('#374151');
     Object.entries(riskCounts).forEach(([level, count]) => {
       if (count > 0) {
-        doc.fillColor(getRiskColor(level)).text(`  ● ${getRiskLabel(level)}: ${count} ${isCoping ? 'subescalas' : 'dimensiones'}`, { continued: false });
+        // Punto dibujado: el "●" no existe en la Helvetica de PDFKit (salía "%Ï").
+        ensureSpace(doc, 16);
+        const xL = doc.page.margins.left;
+        const yL = doc.y;
+        doc.circle(xL + 9, yL + 5, 3.2).fill(getRiskColor(level));
+        doc.fillColor(getRiskColor(level)).text(`${getRiskLabel(level)}: ${count} ${isCoping ? (count === 1 ? 'subescala' : 'subescalas') : (count === 1 ? 'dimensión' : 'dimensiones')}`, xL + 17, yL, { continued: false });
+        doc.x = xL;
       }
     });
     doc.fillColor('#374151');
@@ -1098,8 +1104,16 @@ function generateIndividualPDF(doc, { participant, demo, resultsByType, ficha, e
 
   riskDescriptions.forEach(([label, color, desc]) => {
     ensureSpace(doc, 30);
-    doc.fillColor(color).font('Helvetica-Bold').text(`● ${label}: `, { continued: true });
+    // El "●" no existe en la Helvetica estándar de PDFKit: salía como "%Ï" y
+    // descuadraba la medida del texto, que quedaba montado sobre la etiqueta.
+    // El punto de color se dibuja como círculo.
+    const xL = doc.page.margins.left;
+    const wL = doc.page.width - xL - doc.page.margins.right;
+    const yL = doc.y;
+    doc.circle(xL + 3.5, yL + 4.5, 3.2).fill(color);
+    doc.fillColor(color).font('Helvetica-Bold').text(`${label}: `, xL + 11, yL, { width: wL - 11, continued: true });
     doc.fillColor('#374151').font('Helvetica').text(desc);
+    doc.x = xL;
     doc.moveDown(0.3);
   });
 
@@ -1152,30 +1166,46 @@ function drawEvaluatorLogo(doc, evaluator, pageW, m) {
 }
 
 function drawEvaluatorSignature(doc, evaluator, pageW, m) {
-  doc.moveDown(3);
-  const lineY = doc.y;
-  doc.moveTo(m + pageW * 0.25, lineY).lineTo(m + pageW * 0.75, lineY)
-    .strokeColor('#9CA3AF').lineWidth(0.5).stroke();
-  doc.moveDown(0.5);
-
+  // La firma se ubica con su alto REAL, no con moveDown: moveDown depende del
+  // tamaño de letra vigente, y tras un texto de 9-10 pt bajaba ~38 pt para una
+  // imagen de hasta 65 pt, así que la firma quedaba encima del nombre
+  // (Petroworks, dic-2026). Orden de un documento firmado: firma, línea, nombre.
+  const SIG_W = 160, SIG_H = 65;
+  let img = null;
   if (evaluator.signatureImage) {
     try {
       const base64Data = evaluator.signatureImage.replace(/^data:image\/\w+;base64,/, '');
-      const imgBuffer = Buffer.from(base64Data, 'base64');
-      const imgX = m + (pageW - 160) / 2;
-      doc.image(imgBuffer, imgX, doc.y, { fit: [160, 65] });
-      doc.moveDown(3.5);
+      img = doc.openImage(Buffer.from(base64Data, 'base64'));
     } catch (e) {
-      // Skip image if corrupt
+      img = null; // imagen corrupta: el informe sale sin firma en vez de fallar
     }
   }
+  const scale = img ? Math.min(SIG_W / img.width, SIG_H / img.height, 1) : 0;
+  const imgW = img ? img.width * scale : 0;
+  const imgH = img ? img.height * scale : 0;
+
+  ensureSpace(doc, 40 + imgH + 70);
+  doc.x = m;
+  doc.y += 30;
+  if (img) {
+    try {
+      doc.image(img, m + (pageW - imgW) / 2, doc.y, { width: imgW, height: imgH });
+      doc.y += imgH + 4;
+    } catch (e) {
+      // imagen que no se puede incrustar: se omite la firma
+    }
+  }
+  const lineY = doc.y;
+  doc.moveTo(m + pageW * 0.25, lineY).lineTo(m + pageW * 0.75, lineY)
+    .strokeColor('#9CA3AF').lineWidth(0.5).stroke();
+  doc.y = lineY + 6;
 
   doc.fontSize(12).fillColor('#1F2937').font('Helvetica-Bold');
-  doc.text(evaluator.fullName, { align: 'center' });
+  doc.text(evaluator.fullName, m, doc.y, { width: pageW, align: 'center' });
   doc.fontSize(10).fillColor('#6B7280').font('Helvetica');
-  doc.text(evaluator.title, { align: 'center' });
+  doc.text(evaluator.title, m, doc.y, { width: pageW, align: 'center' });
   if (evaluator.license) {
-    doc.text(`T.P. No. ${evaluator.license}`, { align: 'center' });
+    doc.text(`T.P. No. ${evaluator.license}`, m, doc.y, { width: pageW, align: 'center' });
   }
 }
 
