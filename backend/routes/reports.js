@@ -2484,6 +2484,95 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
     });
   }
 
+  // Orden final (Petroworks, dic-2026): conclusiones (con el nivel de riesgo
+  // de la empresa), recomendaciones y plan de intervención; la firma cierra.
+  const topRisk = atRiskDimensions.filter(d => d.highRiskPct > 20).slice(0, 10);
+
+  // ==========================================================
+  // CONCLUSIONES
+  // ==========================================================
+  doc.addPage();
+  drawSectionBanner(doc, m, doc.y, pageW, 'CONCLUSIONES');
+  doc.y += 40;
+  doc.moveDown(0.5);
+
+  doc.fontSize(10).fillColor('#374151').font('Helvetica');
+
+  const renderTopRiskList = () => {
+    if (topRisk.length === 0) return;
+    doc.text('Las dimensiones que requieren mayor atención son:', { width: pageW });
+    doc.moveDown(0.2);
+    topRisk.slice(0, 5).forEach(d => {
+      const name = templates.DIMENSION_DISPLAY_NAMES[d.dimension] || d.dimension;
+      doc.text(`  • ${name} (${d.highRiskPct.toFixed(0)}% en riesgo alto/muy alto)`, { width: pageW });
+    });
+    doc.moveDown(0.5);
+  };
+
+  const conclParas = Array.isArray(t.conclusiones) ? t.conclusiones.filter(Boolean) : [];
+  if (conclParas.length === 0) {
+    renderTopRiskList();
+  } else {
+    // Weave the auto-generated at-risk-dimension list in just before the
+    // closing (last) paragraph, matching the reference report layout.
+    const lastIdx = conclParas.length - 1;
+    conclParas.forEach((p, i) => {
+      if (i === lastIdx) renderTopRiskList();
+      doc.text(p, { width: pageW, align: 'justify' });
+      doc.moveDown(0.5);
+    });
+  }
+
+  // Nivel de riesgo de la empresa (Res. 2764/2022, art. 3), dentro de las
+  // conclusiones: pedido de Petroworks (dic-2026), un solo título que reúna
+  // la conclusión y el nivel de la empresa.
+  drawCompanyRiskLevel(doc, companyRisk, { m, pageW });
+
+  // ==========================================================
+  // RECOMENDACIONES
+  // ==========================================================
+  doc.addPage();
+  drawSectionBanner(doc, m, doc.y, pageW, 'RECOMENDACIONES');
+  doc.y += 40;
+  doc.moveDown(0.5);
+
+  doc.fontSize(10).fillColor('#374151').font('Helvetica');
+  doc.text('Con base en los resultados obtenidos se recomienda:', { width: pageW, align: 'justify' });
+  doc.moveDown(0.5);
+
+  // El "cada 12 meses" de la plantilla contradecía la periodicidad legal de la
+  // sección de nivel de riesgo (cada dos años con riesgo medio/bajo).
+  const seguimiento = companyRisk && companyRisk.periodicity === 'anual'
+    ? 'Realizar la evaluación de factores de riesgo psicosocial de forma anual, conforme al artículo 3 de la Resolución 2764 de 2022, por el nivel de riesgo intralaboral identificado (ver "Nivel de riesgo psicosocial de la empresa" en las conclusiones).'
+    : companyRisk && companyRisk.periodicity === 'bienal'
+      ? 'Realizar la evaluación de factores de riesgo psicosocial cada dos años, conforme al artículo 3 de la Resolución 2764 de 2022, por el nivel de riesgo intralaboral identificado (ver "Nivel de riesgo psicosocial de la empresa" en las conclusiones), o de forma anual si se identifican efectos negativos en la salud, el bienestar o el trabajo.'
+      : null;
+  const priorities = (Array.isArray(t.recomendaciones) ? t.recomendaciones.filter(Boolean) : [])
+    .map(p => (seguimiento && p.trim() === templates.SEGUIMIENTO_12_MESES ? seguimiento : p));
+  priorities.forEach((p, i) => {
+    ensureSpace(doc, 30);
+    doc.fontSize(10).fillColor('#374151').font('Helvetica');
+    doc.text(`${i + 1}. ${p}`, { width: pageW, align: 'justify' });
+    doc.moveDown(0.3);
+  });
+
+  doc.moveDown(0.5);
+  doc.fontSize(10).fillColor('#1F2937').font('Helvetica-Bold');
+  doc.text('Intervención prioritaria:', { width: pageW });
+  doc.moveDown(0.3);
+  doc.fontSize(9).fillColor('#374151').font('Helvetica');
+  doc.text(t.intervencionPrioritaria || '', { width: pageW, align: 'justify' });
+
+  // List priority dimensions
+  if (topRisk.length > 0) {
+    doc.moveDown(0.5);
+    topRisk.forEach(d => {
+      ensureSpace(doc, 15);
+      const name = templates.DIMENSION_DISPLAY_NAMES[d.dimension] || d.dimension;
+      doc.text(`  • ${name} (${d.highRiskPct.toFixed(0)}% en riesgo alto/muy alto)`, { width: pageW });
+    });
+  }
+
   // ==========================================================
   // PLAN DE ACCIÓN DE INTERVENCIÓN PSICOSOCIAL
   // ==========================================================
@@ -2538,93 +2627,10 @@ function generateOrganizationalPDF(doc, { evaluation, demographics, aggResults, 
 
   drawPlanComplement(doc, t.planIntervencionComplemento, { m, pageW });
 
-  // ==========================================================
-  // RECOMENDACIONES
-  // ==========================================================
-  doc.addPage();
-  drawSectionBanner(doc, m, doc.y, pageW, 'RECOMENDACIONES');
-  doc.y += 40;
-  doc.moveDown(0.5);
-
-  doc.fontSize(10).fillColor('#374151').font('Helvetica');
-  doc.text('Con base en los resultados obtenidos se recomienda:', { width: pageW, align: 'justify' });
-  doc.moveDown(0.5);
-
-  // El "cada 12 meses" de la plantilla contradecía la periodicidad legal de la
-  // sección de nivel de riesgo (cada dos años con riesgo medio/bajo).
-  const seguimiento = companyRisk && companyRisk.periodicity === 'anual'
-    ? 'Realizar la evaluación de factores de riesgo psicosocial de forma anual, conforme al artículo 3 de la Resolución 2764 de 2022, por el nivel de riesgo intralaboral identificado (ver "Nivel de riesgo psicosocial de la empresa").'
-    : companyRisk && companyRisk.periodicity === 'bienal'
-      ? 'Realizar la evaluación de factores de riesgo psicosocial cada dos años, conforme al artículo 3 de la Resolución 2764 de 2022, por el nivel de riesgo intralaboral identificado (ver "Nivel de riesgo psicosocial de la empresa"), o de forma anual si se identifican efectos negativos en la salud, el bienestar o el trabajo.'
-      : null;
-  const priorities = (Array.isArray(t.recomendaciones) ? t.recomendaciones.filter(Boolean) : [])
-    .map(p => (seguimiento && p.trim() === templates.SEGUIMIENTO_12_MESES ? seguimiento : p));
-  priorities.forEach((p, i) => {
-    ensureSpace(doc, 30);
-    doc.fontSize(10).fillColor('#374151').font('Helvetica');
-    doc.text(`${i + 1}. ${p}`, { width: pageW, align: 'justify' });
-    doc.moveDown(0.3);
-  });
-
-  doc.moveDown(0.5);
-  doc.fontSize(10).fillColor('#1F2937').font('Helvetica-Bold');
-  doc.text('Intervención prioritaria:', { width: pageW });
-  doc.moveDown(0.3);
-  doc.fontSize(9).fillColor('#374151').font('Helvetica');
-  doc.text(t.intervencionPrioritaria || '', { width: pageW, align: 'justify' });
-
-  // List priority dimensions
-  const topRisk = atRiskDimensions.filter(d => d.highRiskPct > 20).slice(0, 10);
-  if (topRisk.length > 0) {
-    doc.moveDown(0.5);
-    topRisk.forEach(d => {
-      ensureSpace(doc, 15);
-      const name = templates.DIMENSION_DISPLAY_NAMES[d.dimension] || d.dimension;
-      doc.text(`  • ${name} (${d.highRiskPct.toFixed(0)}% en riesgo alto/muy alto)`, { width: pageW });
-    });
-  }
-
-  // ==========================================================
-  // NIVEL DE RIESGO PSICOSOCIAL DE LA EMPRESA (Res. 2764/2022, art. 3)
-  // ==========================================================
-  drawCompanyRiskLevel(doc, companyRisk, { m, pageW });
-
-  // ==========================================================
-  // CONCLUSIONES
-  // ==========================================================
-  doc.addPage();
-  drawSectionBanner(doc, m, doc.y, pageW, 'CONCLUSIONES');
-  doc.y += 40;
-  doc.moveDown(0.5);
-
-  doc.fontSize(10).fillColor('#374151').font('Helvetica');
-
-  const renderTopRiskList = () => {
-    if (topRisk.length === 0) return;
-    doc.text('Las dimensiones que requieren mayor atención son:', { width: pageW });
-    doc.moveDown(0.2);
-    topRisk.slice(0, 5).forEach(d => {
-      const name = templates.DIMENSION_DISPLAY_NAMES[d.dimension] || d.dimension;
-      doc.text(`  • ${name} (${d.highRiskPct.toFixed(0)}% en riesgo alto/muy alto)`, { width: pageW });
-    });
-    doc.moveDown(0.5);
-  };
-
-  const conclParas = Array.isArray(t.conclusiones) ? t.conclusiones.filter(Boolean) : [];
-  if (conclParas.length === 0) {
-    renderTopRiskList();
-  } else {
-    // Weave the auto-generated at-risk-dimension list in just before the
-    // closing (last) paragraph, matching the reference report layout.
-    const lastIdx = conclParas.length - 1;
-    conclParas.forEach((p, i) => {
-      if (i === lastIdx) renderTopRiskList();
-      doc.text(p, { width: pageW, align: 'justify' });
-      doc.moveDown(0.5);
-    });
-  }
-
-  // Signature
+  // Signature: cierra el informe después del plan. Sin el ensureSpace, al
+  // final de una página la línea quedaba en una y el nombre en la siguiente.
+  doc.x = m;
+  ensureSpace(doc, 170);
   drawEvaluatorSignature(doc, evaluator, pageW, m);
 }
 
@@ -2636,18 +2642,20 @@ const COMPANY_FACTOR_LABELS = {
 };
 
 /**
- * Sección "Nivel de riesgo psicosocial de la empresa": el nivel de cada factor
+ * Subsección de CONCLUSIONES "Nivel de riesgo psicosocial de la empresa": el nivel de cada factor
  * por forma (promedio del puntaje bruto → transformado → baremo) y la
  * periodicidad de la próxima evaluación que de ahí se deriva (art. 3 de la
  * Res. 2764/2022). Ver utils/company-risk-level.js.
  */
 function drawCompanyRiskLevel(doc, companyRisk, { m, pageW }) {
   if (!companyRisk || companyRisk.rows.length === 0) return;
-  doc.addPage();
-  drawSectionBanner(doc, m, doc.y, pageW, 'NIVEL DE RIESGO PSICOSOCIAL DE LA EMPRESA');
-  doc.y += 40;
-  doc.moveDown(0.5);
+  // Subtítulo dentro de CONCLUSIONES (no sección propia).
+  ensureSpace(doc, 160);
   doc.x = m;
+  doc.moveDown(0.6);
+  doc.fontSize(12).fillColor('#1E40AF').font('Helvetica-Bold')
+    .text('Nivel de riesgo psicosocial de la empresa', m, doc.y, { width: pageW });
+  doc.moveDown(0.4);
   doc.fontSize(10).fillColor('#374151').font('Helvetica');
   doc.text('De acuerdo con el parágrafo del artículo 3 de la Resolución 2764 de 2022, el nivel de riesgo psicosocial de la empresa se establece con el promedio del puntaje bruto total de los trabajadores, transformado con la fórmula del Manual del Usuario de la Batería y comparado con los baremos; el nivel intralaboral se calcula por separado para la Forma A (cargos de nivel técnico, profesional y directivo) y la Forma B (cargos de nivel auxiliar y operativo). Para el extralaboral, el estrés y el puntaje general, este informe aplica el mismo procedimiento con el baremo del grupo ocupacional que corresponde a cada forma.', m, doc.y, { width: pageW, align: 'justify' });
   doc.moveDown(0.4);

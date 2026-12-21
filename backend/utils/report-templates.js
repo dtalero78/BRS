@@ -700,7 +700,7 @@ function writeProcedimiento(doc, pageW) {
 
   p(`El cuestionario utilizado fue La Batería de Riesgo Psicosocial, avalada por el Ministerio del Trabajo y la Universidad Javeriana para poder determinar el nivel de riesgo psicosocial a los que se encuentran expuestos los trabajadores. Esta herramienta fue aplicada de forma digital a través de la plataforma ${BRAND_NAME}, garantizando la confidencialidad de las respuestas individuales.`);
 
-  p('Los resultados obtenidos se presentan organizados de la siguiente forma: Primero, un análisis general de los factores de riesgo intralaboral. Segundo, los resultados por dominio y dimensión, separados por tipo de formulario aplicado (Forma A y Forma B). Tercero, el análisis de los factores extralaborales. Cuarto, el análisis del nivel de estrés. Finalmente, se presenta el plan de acción sugerido con las recomendaciones de intervención.');
+  p('Los resultados obtenidos se presentan organizados de la siguiente forma: Primero, un análisis general de los factores de riesgo intralaboral. Segundo, los resultados por dominio y dimensión, separados por tipo de formulario aplicado (Forma A y Forma B). Tercero, el análisis de los factores extralaborales. Cuarto, el análisis del nivel de estrés. Finalmente, se presentan las conclusiones con el nivel de riesgo psicosocial de la empresa, las recomendaciones y el plan de acción de intervención sugerido.');
 }
 
 // ============================================================
