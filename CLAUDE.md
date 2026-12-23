@@ -867,6 +867,36 @@ El evaluador ve la insignia **"Socializado"** en `/evaluator/participants` y la 
 - `frontend/components/SocializationVideo.tsx`, `participant/evaluation/[token].tsx`, `evaluator/participants.tsx`
 - Fuente del video: `PA VIDEOS/ShaddaiRiesgos` (motor HTML, `index.html` horizontal, `index-v.html` vertical)
 
+## CERRAR UNA EVALUACIÓN (manual o automático por fecha)
+
+Reportado el 2026-12-23 (Paula Daniela Rodríguez): evaluaciones con la fecha de fin ya pasada seguían saliendo "Activa" y los participantes seguían respondiendo. **La fecha de fin nunca cerró nada**: era solo informativa. En la base principal 459 de 481 evaluaciones `active` tenían la fecha vencida, y en 90 días 313 personas (20 evaluaciones) respondieron en línea después del cierre, en promedio 11 días tarde. Nadie usaba `status = 'completed'`.
+
+**Por eso el cierre por fecha es opcional y no global.** Cerrar todo lo vencido de una vez habría cortado campañas que los evaluadores extienden de palabra sin tocar la fecha.
+
+- **Botón "Cerrar evaluación"** (candado en `/evaluator/evaluations`) → `PUT /api/evaluations/:id {status:'completed'}`. Reabrir → `{status:'active'}`. Reabrir una cerrada por fecha también manda `autoClose:false`; si no, se volvería a cerrar sola al instante.
+- **`evaluations.auto_close`** (boolean, default `false`, migración `20261223000001`): casilla "Cerrar automáticamente al terminar la fecha de fin" en el modal. Cierra **al día siguiente** de `end_date`, en hora de Colombia (`todayInColombia()`): el último día sigue abierto. Sin fecha de fin no aplica.
+- Insignias: **"Cerrada"** (gris), **"Fecha vencida"** (ámbar, abierta pero la fecha ya pasó: es la señal para que el evaluador decida) y "Activa".
+- La API devuelve `autoClose`, `closedReason` (`null | 'manual' | 'auto'`) y `pastEndDate`. La regla vive en un solo lugar: `backend/utils/evaluation-closed.js`.
+
+### El candado está en el backend
+`participant-access.js` tiene un `router.param('token', …)`: **toda** ruta `/:token/...` (validate, consentimiento, socialización, cara, cuestionarios, respuestas) responde `410 EVALUATION_CLOSED` si la evaluación está cerrada. Va en `router.param` para que una ruta nueva no pueda olvidarse del guard. `/lookup` (puerta `/acceso`) también excluye las cerradas por fecha y responde el `409 NOT_AVAILABLE` de siempre. La pantalla del participante muestra "Esta evaluación ya cerró" en el idioma de la evaluación; lo ya respondido se conserva.
+
+**No se bloquean las cargas del evaluador** (Excel, foto, `POST /api/responses`): es normal digitar cuadernillos en papel después del cierre. Por eso los selectores de evaluación de `/evaluator/participants` (crear, editar, importar Excel) ya **no** filtran por `status === 'active'`: con el cierre manual, una evaluación cerrada desaparecía de ahí y el modal de editar participante quedaba sin poder guardarse.
+
+**Lo que sí se frena al cerrar:**
+- **Invitaciones por WhatsApp** (`POST /api/participants/send-whatsapp`): una fila de evaluación cerrada sale con `omitido: true` y no llega a Twilio. Los omitidos no cuentan en `tasaFallo`, o el envío masivo se frenaría creyendo que WhatsApp bloqueó al remitente.
+- **Participante a mitad de cuestionario**: un `410` al guardar o al abrir un cuestionario lleva a la pantalla "ya cerró" (con respaldo en el dispositivo), no a "revisa tu conexión".
+
+**Las contenedoras de la integración BSL no se cierran** (`isIntegrationContainer()`, por el nombre `"<Empresa> - Integración BSL"` y su variante `(re-eval …)`): `integration.js` las busca por nombre sin mirar el estado y sigue metiendo participantes, así que cerrarla devolvería enlaces que nacen muertos. El PUT responde `400 INTEGRATION_CONTAINER` y la lista no muestra el candado.
+
+**Reabrir** con `auto_close` puesto y la fecha ya vencida apaga `auto_close` en el backend aunque no venga en el body (pasa si se cerró a mano antes de la fecha y se reabre después).
+
+### Archivos
+- `backend/utils/evaluation-closed.js` + `backend/tests/evaluation-closed.test.js`
+- `backend/migrations/20261223000001_add_auto_close_to_evaluations.js`
+- `backend/routes/participant-access.js` (`router.param` + `/lookup`), `backend/routes/evaluations.js` (`autoClose`, `closedReason`, `pastEndDate`)
+- `frontend/pages/evaluator/evaluations.tsx`, `frontend/pages/participant/evaluation/[token].tsx`, `frontend/config/participantStrings.ts`
+
 ## CONSENTIMIENTO INFORMADO DEL PARTICIPANTE
 
 **Obligatorio en TODAS las instancias** (no es opt-in como la verificación facial). Es la primera pantalla que ve el participante al abrir su enlace, antes del menú de cuestionarios.

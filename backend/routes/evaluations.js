@@ -3,6 +3,7 @@ const router = express.Router();
 const Joi = require('joi');
 const { auth, authorize, getOwnedCompanyIds } = require('../middleware/auth');
 const { REQUIRE_PAID_EVALUATION } = require('../config/brand');
+const { evaluationClosedReason, isPastEndDate, isIntegrationContainer } = require('../utils/evaluation-closed');
 const db = require('../config/database');
 const { v4: uuidv4 } = require('uuid');
 const multer = require('multer');
@@ -38,7 +39,9 @@ const createEvaluationSchema = Joi.object({
   // SOFI-SM (fatiga laboral): igual de opcional, pero ausente = false.
   includeSofi: Joi.boolean(),
   // Idioma que ve el participante. Ausente = 'es'.
-  language: Joi.string().valid('es', 'en')
+  language: Joi.string().valid('es', 'en'),
+  // Cerrar el enlace del participante al pasar la fecha de cierre. Opcional, apagado por defecto.
+  autoClose: Joi.boolean()
 });
 
 const updateEvaluationSchema = Joi.object({
@@ -46,11 +49,15 @@ const updateEvaluationSchema = Joi.object({
   description: Joi.string().allow(''),
   startDate: Joi.date(),
   endDate: Joi.date().min(Joi.ref('startDate')).allow(null),
-  status: Joi.string().valid('active', 'completed', 'cancelled'),
+  // 'completed' = cerrada a mano: el enlace del participante deja de recibir
+  // respuestas. ('cancelled' no existe en la CHECK de la base.)
+  status: Joi.string().valid('active', 'completed'),
   includeCoping: Joi.boolean(),
   includeSofi: Joi.boolean(),
   // Idioma que ve el participante. Ausente = 'es'.
-  language: Joi.string().valid('es', 'en')
+  language: Joi.string().valid('es', 'en'),
+  // Cerrar el enlace del participante al pasar la fecha de cierre. Opcional, apagado por defecto.
+  autoClose: Joi.boolean()
 });
 
 // Get all evaluations for the evaluator's companies
@@ -122,6 +129,10 @@ router.get('/', auth, async (req, res) => {
           includeCoping: evaluation.include_coping !== false,
           includeSofi: evaluation.include_sofi === true,
           language: evaluation.language || 'es',
+          autoClose: evaluation.auto_close === true,
+          closedReason: evaluationClosedReason(evaluation),
+          integrationContainer: isIntegrationContainer(evaluation),
+          pastEndDate: isPastEndDate(evaluation),
           totalParticipants: total,
           completedParticipants: completed,
           progress: total > 0 ? Math.round((completed / total) * 100) : 0,
@@ -194,6 +205,10 @@ router.get('/:id', auth, async (req, res) => {
       includeCoping: evaluation.include_coping !== false,
       includeSofi: evaluation.include_sofi === true,
       language: evaluation.language || 'es',
+      autoClose: evaluation.auto_close === true,
+      closedReason: evaluationClosedReason(evaluation),
+      integrationContainer: isIntegrationContainer(evaluation),
+      pastEndDate: isPastEndDate(evaluation),
       totalParticipants: total,
       completedParticipants: completed,
       progress: total > 0
@@ -224,7 +239,7 @@ router.post('/', auth, authorize('admin', 'evaluator'), async (req, res) => {
     const { error } = createEvaluationSchema.validate(req.body);
     if (error) return res.status(400).json({ error: error.details[0].message });
 
-    const { name, description, startDate, endDate, companyId, includeCoping, includeSofi } = req.body;
+    const { name, description, startDate, endDate, companyId, includeCoping, includeSofi, autoClose } = req.body;
     const language = req.body.language === 'en' ? 'en' : 'es';
 
     // Validate company ownership
@@ -250,6 +265,7 @@ router.post('/', auth, authorize('admin', 'evaluator'), async (req, res) => {
         // (menú, guards, completitud, informes) ya respeta las banderas.
         include_coping: language === 'en' ? false : (includeCoping === undefined ? true : !!includeCoping),
         include_sofi: language === 'en' ? false : !!includeSofi,
+        auto_close: !!autoClose,
         language
       })
       .returning('*');
@@ -273,6 +289,10 @@ router.post('/', auth, authorize('admin', 'evaluator'), async (req, res) => {
       includeCoping: evaluation.include_coping !== false,
       includeSofi: evaluation.include_sofi === true,
       language: evaluation.language || 'es',
+      autoClose: evaluation.auto_close === true,
+      closedReason: evaluationClosedReason(evaluation),
+      integrationContainer: isIntegrationContainer(evaluation),
+      pastEndDate: isPastEndDate(evaluation),
       totalParticipants: 0,
       completedParticipants: 0,
       progress: 0,
@@ -304,6 +324,13 @@ router.put('/:id', auth, authorize('admin', 'evaluator'), async (req, res) => {
       return res.status(404).json({ error: 'Evaluación no encontrada' });
     }
 
+    if (isIntegrationContainer(existingEvaluation) && (req.body.status === 'completed' || req.body.autoClose === true)) {
+      return res.status(400).json({
+        error: 'Esta evaluación recibe los participantes de la integración con BSL y no se puede cerrar.',
+        code: 'INTEGRATION_CONTAINER'
+      });
+    }
+
     const updateData = {};
     if (req.body.name) updateData.name = req.body.name;
     if (req.body.description !== undefined) updateData.description = req.body.description;
@@ -314,6 +341,13 @@ router.put('/:id', auth, authorize('admin', 'evaluator'), async (req, res) => {
     // siguen en la base, solo dejan de ofrecerse y de imprimirse.
     if (req.body.includeCoping !== undefined) updateData.include_coping = !!req.body.includeCoping;
     if (req.body.includeSofi !== undefined) updateData.include_sofi = !!req.body.includeSofi;
+    if (req.body.autoClose !== undefined) updateData.auto_close = !!req.body.autoClose;
+    // Reabrir con la fecha ya vencida y el cierre automático puesto la volvería
+    // a cerrar al instante (pasa si se cerró a mano y luego venció la fecha).
+    if (req.body.status === 'active' && req.body.autoClose === undefined
+        && existingEvaluation.auto_close && isPastEndDate(existingEvaluation)) {
+      updateData.auto_close = false;
+    }
     if (req.body.language !== undefined) updateData.language = req.body.language === 'en' ? 'en' : 'es';
     // Una evaluación en inglés no aplica pruebas adicionales (no tienen versión
     // en inglés). Apagarlas no borra lo ya respondido, igual que siempre.
@@ -324,6 +358,7 @@ router.put('/:id', auth, authorize('admin', 'evaluator'), async (req, res) => {
 
     const [evaluation] = await db('evaluations')
       .where('id', id)
+      .whereIn('company_id', ownedIds)
       .update(updateData)
       .returning('*');
 
@@ -358,6 +393,10 @@ router.put('/:id', auth, authorize('admin', 'evaluator'), async (req, res) => {
       includeCoping: evaluation.include_coping !== false,
       includeSofi: evaluation.include_sofi === true,
       language: evaluation.language || 'es',
+      autoClose: evaluation.auto_close === true,
+      closedReason: evaluationClosedReason(evaluation),
+      integrationContainer: isIntegrationContainer(evaluation),
+      pastEndDate: isPastEndDate(evaluation),
       totalParticipants: totalUpdate,
       completedParticipants: completedUpdate,
       progress: totalUpdate > 0

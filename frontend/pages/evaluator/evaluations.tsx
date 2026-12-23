@@ -18,7 +18,9 @@ import {
   ExclamationTriangleIcon,
   CameraIcon,
   DocumentTextIcon,
-  ShieldCheckIcon
+  ShieldCheckIcon,
+  LockClosedIcon,
+  LockOpenIcon
 } from '@heroicons/react/24/outline';
 import toast from 'react-hot-toast';
 import { BRAND } from '../../config/brand';
@@ -47,6 +49,14 @@ interface Evaluation {
   paymentsEnabled?: boolean;
   includeCoping: boolean;
   includeSofi: boolean;
+  /** Cerrar el enlace del participante al pasar la fecha de cierre (opcional). */
+  autoClose?: boolean;
+  /** null = abierta; 'manual' = la cerró el evaluador; 'auto' = cierre automático por fecha. */
+  closedReason?: 'manual' | 'auto' | null;
+  /** La fecha de cierre ya pasó (hora de Colombia). */
+  pastEndDate?: boolean;
+  /** Contenedora de la integración con BSL: no se puede cerrar. */
+  integrationContainer?: boolean;
   totalParticipants: number;
   completedParticipants: number;
   progress: number;
@@ -70,7 +80,8 @@ const emptyForm = () => ({
   endDate: '',
   companyId: '',
   includeCoping: OFFERS_COPING,
-  includeSofi: false
+  includeSofi: false,
+  autoClose: false
 });
 
 export default function EvaluatorEvaluations() {
@@ -174,9 +185,11 @@ export default function EvaluatorEvaluations() {
             startDate: formData.startDate,
             endDate: formData.endDate || null,
             includeCoping: formData.includeCoping,
-            includeSofi: formData.includeSofi
+            includeSofi: formData.includeSofi,
+            // Sin fecha de cierre no hay nada que cerrar automáticamente.
+            autoClose: formData.endDate ? formData.autoClose : false
           }
-        : { ...formData, endDate: formData.endDate || null };
+        : { ...formData, endDate: formData.endDate || null, autoClose: formData.endDate ? formData.autoClose : false };
 
       const response = await fetch(url, {
         method,
@@ -264,9 +277,42 @@ export default function EvaluatorEvaluations() {
       endDate: evaluation.endDate ? evaluation.endDate.split('T')[0] : '',
       companyId: String(evaluation.companyId),
       includeCoping: evaluation.includeCoping !== false,
-      includeSofi: evaluation.includeSofi === true
+      includeSofi: evaluation.includeSofi === true,
+      autoClose: evaluation.autoClose === true
     });
     setShowModal(true);
+  };
+
+  // Cerrar: el enlace del participante deja de recibir respuestas (lo ya
+  // respondido se conserva). Reabrir una cerrada por fecha también apaga el
+  // cierre automático; si no, se volvería a cerrar sola al instante.
+  const handleToggleClosed = async (evaluation: Evaluation) => {
+    const cerrada = !!evaluation.closedReason;
+    const pregunta = cerrada
+      ? `¿Reabrir "${evaluation.name}"? Los participantes podrán volver a entrar con su enlace y responder.` +
+        (evaluation.autoClose && evaluation.pastEndDate ? ' También se desactivará el cierre automático por fecha.' : '')
+      : `¿Cerrar "${evaluation.name}"? Los participantes ya no podrán entrar con su enlace ni responder. Lo que ya respondieron se conserva, y puedes reabrirla cuando quieras.`;
+    if (!confirm(pregunta)) return;
+    try {
+      const token = localStorage.getItem('token');
+      const body = cerrada
+        ? { status: 'active', ...(evaluation.autoClose && evaluation.pastEndDate ? { autoClose: false } : {}) }
+        : { status: 'completed' };
+      const response = await fetch(`/api/evaluations/${evaluation.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        body: JSON.stringify(body)
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        toast.error(data.error || 'No se pudo actualizar la evaluación');
+        return;
+      }
+      toast.success(cerrada ? 'Evaluación reabierta' : 'Evaluación cerrada');
+      fetchEvaluations();
+    } catch (e) {
+      toast.error('No se pudo actualizar la evaluación');
+    }
   };
 
   const handleDelete = async (id: number) => {
@@ -392,22 +438,33 @@ export default function EvaluatorEvaluations() {
     setShowImportModal(true);
   };
 
-  const getStatusBadge = (status: string) => {
-    const badges = {
-      active: 'bg-green-100 text-green-800',
-      completed: 'bg-blue-100 text-blue-800',
-      cancelled: 'bg-red-100 text-red-800'
-    };
-
-    const labels = {
-      active: 'Activa',
-      completed: 'Completada',
-      cancelled: 'Cancelada'
-    };
-
+  // Cerrada (a mano o por fecha) > fecha vencida pero abierta > activa.
+  const getStatusBadge = (evaluation: Evaluation) => {
+    if (evaluation.closedReason) {
+      return (
+        <span
+          className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-200 text-gray-700"
+          title={evaluation.closedReason === 'auto'
+            ? 'Se cerró automáticamente al pasar la fecha de cierre. Los participantes ya no pueden responder.'
+            : 'Cerrada. Los participantes ya no pueden responder.'}
+        >
+          Cerrada
+        </span>
+      );
+    }
+    if (evaluation.pastEndDate) {
+      return (
+        <span
+          className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800"
+          title="La fecha de cierre ya pasó, pero el enlace sigue abierto. Ciérrala con el candado o activa el cierre automático al editarla."
+        >
+          Fecha vencida
+        </span>
+      );
+    }
     return (
-      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${badges[status as keyof typeof badges]}`}>
-        {labels[status as keyof typeof labels]}
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+        Activa
       </span>
     );
   };
@@ -489,7 +546,7 @@ export default function EvaluatorEvaluations() {
                       Activas
                     </dt>
                     <dd className="text-lg font-medium text-gray-900">
-                      {evaluations?.filter(e => e.status === 'active')?.length || 0}
+                      {evaluations?.filter(e => !e.closedReason)?.length || 0}
                     </dd>
                   </dl>
                 </div>
@@ -526,10 +583,10 @@ export default function EvaluatorEvaluations() {
                 <div className="ml-5 w-0 flex-1">
                   <dl>
                     <dt className="text-sm font-medium text-gray-500 truncate">
-                      Completadas
+                      Cerradas
                     </dt>
                     <dd className="text-lg font-medium text-gray-900">
-                      {evaluations?.filter(e => e.status === 'completed')?.length || 0}
+                      {evaluations?.filter(e => !!e.closedReason)?.length || 0}
                     </dd>
                   </dl>
                 </div>
@@ -580,7 +637,7 @@ export default function EvaluatorEvaluations() {
                             {evaluation.name}
                           </div>
                           <div className="ml-2">
-                            {getStatusBadge(evaluation.status)}
+                            {getStatusBadge(evaluation)}
                           </div>
                           {evaluation.paymentsEnabled !== false && (
                           <div className="ml-2">
@@ -687,6 +744,13 @@ export default function EvaluatorEvaluations() {
                         >
                           <ShieldCheckIcon className="h-5 w-5" />
                         </button>
+                        {!evaluation.integrationContainer && <button
+                          onClick={() => handleToggleClosed(evaluation)}
+                          className={evaluation.closedReason ? 'text-gray-500 hover:text-green-600' : 'text-gray-400 hover:text-amber-600'}
+                          title={evaluation.closedReason ? 'Reabrir evaluación' : 'Cerrar evaluación (los participantes ya no podrán responder)'}
+                        >
+                          {evaluation.closedReason ? <LockClosedIcon className="h-5 w-5" /> : <LockOpenIcon className="h-5 w-5" />}
+                        </button>}
                         <button
                           onClick={() => handleEdit(evaluation)}
                           className="text-gray-400 hover:text-blue-600"
@@ -795,6 +859,22 @@ export default function EvaluatorEvaluations() {
                     onChange={(e) => setFormData({ ...formData, endDate: e.target.value })}
                     className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
                   />
+                  <label className={`mt-2 flex items-start gap-2 ${formData.endDate ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}>
+                    <input
+                      type="checkbox"
+                      disabled={!formData.endDate}
+                      checked={!!formData.endDate && formData.autoClose}
+                      onChange={(e) => setFormData({ ...formData, autoClose: e.target.checked })}
+                      className="mt-0.5 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className="text-sm">
+                      <span className="font-medium text-gray-800">Cerrar automáticamente al terminar la fecha de fin</span>
+                      <span className="block text-xs text-gray-500 mt-0.5">
+                        Al día siguiente de la fecha de fin el enlace deja de funcionar y los participantes ya no
+                        pueden responder. Lo ya respondido se conserva. {formData.endDate ? '' : 'Requiere una fecha de fin.'}
+                      </span>
+                    </span>
+                  </label>
                 </div>
 
                 {/* Pruebas adicionales a la bateria oficial. Solo las que esta

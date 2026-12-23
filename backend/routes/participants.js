@@ -12,6 +12,7 @@ const whatsappSender = require('../services/whatsapp-sender');
 const { REQUIRE_PAID_EVALUATION } = require('../config/brand');
 const { calcularTiempos } = require('../utils/battery-timing');
 const { riskDetailColumns, extractRisk } = require('../utils/risk-export');
+const { evaluationClosedReason } = require('../utils/evaluation-closed');
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -1346,7 +1347,8 @@ router.post('/send-whatsapp', auth, authorize('admin', 'evaluator'), async (req,
       .whereIn('pe.participant_id', items.map(i => Number(i.participantId)).filter(Boolean))
       .select(
         'pe.id as pe_id', 'pe.participant_id', 'pe.evaluation_id', 'pe.access_token', 'pe.token_expires_at',
-        'p.demographic_data', 'c.name as company_name'
+        'p.demographic_data', 'c.name as company_name',
+        'e.status as evaluation_status', 'e.auto_close as evaluation_auto_close', 'e.end_date as evaluation_end_date'
       );
 
     // También por la empresa de la EVALUACIÓN, como generate-token y
@@ -1381,6 +1383,14 @@ router.post('/send-whatsapp', auth, authorize('admin', 'evaluator'), async (req,
       // que esa persona debe poder entrar.
       if (!fila.access_token) {
         resultados.push({ participantId: pid, ok: false, error: 'Este participante no tiene enlace de acceso' });
+        continue;
+      }
+      // Evaluación cerrada: el enlace respondería "ya cerró". Mandarlo gasta un
+      // mensaje real y daña la reputación del remitente sin servir de nada.
+      if (evaluationClosedReason({ status: fila.evaluation_status, auto_close: fila.evaluation_auto_close, end_date: fila.evaluation_end_date })) {
+        const d = typeof fila.demographic_data === 'string' ? JSON.parse(fila.demographic_data) : (fila.demographic_data || {});
+        const nombre = [d.firstName, d.lastName].filter(Boolean).join(' ') || undefined;
+        resultados.push({ participantId: pid, nombre, ok: false, error: 'La evaluación está cerrada: reábrela para enviar invitaciones', omitido: true });
         continue;
       }
       if (!fila.token_expires_at || new Date(fila.token_expires_at) < new Date()) {
@@ -1439,7 +1449,12 @@ router.post('/send-whatsapp', auth, authorize('admin', 'evaluator'), async (req,
       fallidos,
       // El frontend frena si esto viene en true.
       fatal: fatal || null,
-      tasaFallo: resultados.length ? fallidos / resultados.length : 0,
+      // Los omitidos por evaluación cerrada no tocaron WhatsApp: no cuentan
+      // como señal de bloqueo del remitente (frenarían el envío sin razón).
+      tasaFallo: (() => {
+        const intentados = resultados.filter(r => !r.omitido);
+        return intentados.length ? intentados.filter(r => !r.ok).length / intentados.length : 0;
+      })(),
       resultados,
     });
   } catch (error) {

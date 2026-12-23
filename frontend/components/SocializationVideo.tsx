@@ -60,6 +60,9 @@ export default function SocializationVideo({ token, firstName, config, onComplet
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ position: pos }),
       });
+      // 410: la evaluación cerró mientras veía el video. Recargar lleva a la
+      // pantalla "Esta evaluación ya cerró" en vez de dejarlo atascado.
+      if (res.status === 410) { window.location.reload(); return false; }
       if (!res.ok) return false;
       const data = await res.json();
       if (data.completed) setCompleted(true);

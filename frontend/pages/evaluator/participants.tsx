@@ -1597,7 +1597,7 @@ export default function EvaluatorParticipants() {
                       className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
                     >
                       <option value="">Seleccionar evaluación</option>
-                      {evaluations.filter(e => e.status === 'active').map(evaluation => (
+                      {evaluations.map(evaluation => (
                         <option key={evaluation.id} value={evaluation.id}>
                           {evaluation.name}
                         </option>
@@ -1647,7 +1647,7 @@ export default function EvaluatorParticipants() {
                       className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
                     >
                       <option value="">Seleccionar evaluación</option>
-                      {evaluations.filter(e => e.status === 'active').map(evaluation => (
+                      {evaluations.map(evaluation => (
                         <option key={evaluation.id} value={evaluation.id}>
                           {evaluation.name}
                         </option>
@@ -2023,7 +2023,7 @@ export default function EvaluatorParticipants() {
                     className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
                   >
                     <option value="">Seleccionar evaluación</option>
-                    {evaluations.filter(e => e.status === 'active').map(ev => (
+                    {evaluations.map(ev => (
                       <option key={ev.id} value={ev.id}>{ev.name}</option>
                     ))}
                   </select>

@@ -19,6 +19,38 @@ const {
 const { buildDefaultConsentText } = require('../utils/consent-template');
 const { getSocializationVideo } = require('../config/socialization');
 const { getQuestionnaireData, hubDescription, participantLanguage } = require('../utils/questionnaire-data');
+const { evaluationClosedReason } = require('../utils/evaluation-closed');
+
+/**
+ * Candado de evaluación cerrada para TODAS las rutas con `:token` (validar,
+ * consentimiento, video, cara, cuestionarios, respuestas). Va como
+ * router.param para que una ruta nueva no pueda olvidarlo.
+ *
+ * Cerrada = el evaluador la cerró, o tiene cierre automático y pasó la fecha
+ * (utils/evaluation-closed.js). Lo ya respondido no se toca; solo se deja de
+ * recibir. Un token inexistente sigue de largo: cada ruta responde su 404.
+ */
+router.param('token', async (req, res, next, token) => {
+  try {
+    const ev = await db('participant_evaluations as pe')
+      .join('evaluations as e', 'pe.evaluation_id', 'e.id')
+      .where('pe.access_token', token)
+      .select('e.status', 'e.auto_close', 'e.end_date', 'e.language')
+      .first();
+    const motivo = evaluationClosedReason(ev);
+    if (motivo) {
+      return res.status(410).json({
+        error: 'Esta evaluación ya cerró y no recibe más respuestas. Si ya respondiste, tus respuestas quedaron guardadas. Para cualquier duda comunícate con el área de gestión humana de tu empresa.',
+        code: 'EVALUATION_CLOSED',
+        reason: motivo,
+        language: ev.language === 'en' ? 'en' : 'es',
+      });
+    }
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+});
 
 
 // ---------------------------------------------------------------------------
@@ -78,6 +110,8 @@ function lookupQuery() {
       'evaluations.id as evaluation_id',
       'evaluations.name as evaluation_name',
       'evaluations.status as evaluation_status',
+      'evaluations.auto_close as evaluation_auto_close',
+      'evaluations.end_date as evaluation_end_date',
       'companies.name as company_name'
     );
 }
@@ -127,7 +161,11 @@ router.post('/lookup', lookupLimiter, async (req, res) => {
     // distinto de NOT_FOUND a propósito: "tu empresa todavía no la abrió" y
     // "ese documento no está en la lista" mandan a la persona a resolver cosas
     // distintas.
-    const open = rows.filter((row) => row.evaluation_status === 'active');
+    // También cuenta como cerrada la que tiene cierre automático y ya pasó su
+    // fecha de cierre (utils/evaluation-closed.js).
+    const open = rows.filter((row) => row.evaluation_status === 'active' && !evaluationClosedReason({
+      status: row.evaluation_status, auto_close: row.evaluation_auto_close, end_date: row.evaluation_end_date,
+    }));
     if (open.length === 0) {
       return res.status(409).json({
         error: 'Tu evaluación no está abierta en este momento. Comunícate con el área de gestión humana de tu empresa.',

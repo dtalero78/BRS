@@ -129,6 +129,9 @@ const ParticipantEvaluationPage = () => {
   const [responses, setResponses] = useState<{[key: string]: number | string}>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
+  // Evaluación cerrada por el evaluador o por fecha (410 EVALUATION_CLOSED):
+  // no es un error del participante, se muestra un aviso neutro en su idioma.
+  const [closedLang, setClosedLang] = useState<string | null>(null);
   const [success, setSuccess] = useState('');
   const [progress, setProgress] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -291,7 +294,11 @@ const ParticipantEvaluationPage = () => {
       const validateResponse = await fetch(`/api/participant-access/validate/${accessToken}`);
       
       if (!validateResponse.ok) {
-        const errorData = await validateResponse.json();
+        const errorData = await validateResponse.json().catch(() => ({}));
+        if (validateResponse.status === 410 && errorData.code === 'EVALUATION_CLOSED') {
+          setClosedLang(errorData.language || 'es');
+          return;
+        }
         throw new Error(errorData.error || t.invalidToken);
       }
 
@@ -538,6 +545,11 @@ const ParticipantEvaluationPage = () => {
       const response = await fetch(`/api/participant-access/${token}/questionnaire/${questionnaireId}`);
 
       if (!response.ok) {
+        if (response.status === 410) {
+          const body = await response.json().catch(() => ({}));
+          setClosedLang(body.language || evaluation?.language || 'es');
+          return;
+        }
         throw new Error(t.loadQuestionnaireError);
       }
 
@@ -782,6 +794,13 @@ const ParticipantEvaluationPage = () => {
       // intentos para terminar culpando a la conexión. Se devuelve al
       // participante a la pantalla de selfie; sus respuestas siguen en memoria
       // y se reguardan al verificar.
+      if (error?.evaluationClosed) {
+        respaldarEnDispositivo(responsesToSave);
+        setSaveState('idle');
+        setClosedLang(error.language || evaluation?.language || 'es');
+        return;
+      }
+
       if (error?.consentRequired) {
         pendingSaveRef.current = true;
         setConsentAccepted(false);
@@ -903,6 +922,15 @@ const ParticipantEvaluationPage = () => {
         }
         if (response.status === 429) {
           throw new Error('429: Too Many Requests');
+        }
+        // La evaluación cerró mientras respondía (el evaluador la cerró o pasó
+        // la fecha con cierre automático): no es un fallo de red.
+        if (response.status === 410) {
+          const body = await response.json().catch(() => ({}));
+          const closedError: any = new Error(body.error || t.evaluationClosedBody);
+          closedError.evaluationClosed = true;
+          closedError.language = body.language;
+          throw closedError;
         }
         // 403/503 de verificación facial: se marca para que la capa de
         // reintentos no lo trate como fallo de red.
@@ -1245,6 +1273,20 @@ const ParticipantEvaluationPage = () => {
       <ParticipantLayout coBrandLogo={coBrandLogo}>
         <div className="flex items-center justify-center min-h-screen">
           <div className="animate-spin rounded-full h-32 w-32 border-b-2 border-blue-600"></div>
+        </div>
+      </ParticipantLayout>
+    );
+  }
+
+  if (closedLang) {
+    const tc = participantStrings(closedLang);
+    return (
+      <ParticipantLayout coBrandLogo={coBrandLogo}>
+        <div className="max-w-2xl mx-auto mt-8">
+          <div className="bg-white border border-gray-200 rounded-lg p-6 shadow-sm">
+            <h2 className="text-lg font-semibold text-gray-900 mb-2">{tc.evaluationClosedTitle}</h2>
+            <p className="text-gray-700">{tc.evaluationClosedBody}</p>
+          </div>
         </div>
       </ParticipantLayout>
     );
