@@ -33,6 +33,12 @@ const CHECKOUT_URL = 'https://checkout.wompi.co/p/';
 const CURRENCY = 'COP';
 const REQUEST_TIMEOUT_MS = 10000;
 
+// PGIRASA (pgirasa.com, repo aparte) vende con el mismo comercio de Wompi, y
+// Wompi solo admite una URL de eventos por comercio: la de esta app. Los
+// eventos de sus ventas se le pasan tal cual; ella vuelve a verificar la firma.
+const PGIRASA_EVENTS_URL = 'https://pgirasa.com/api/wompi/eventos';
+const PGIRASA_REFERENCE = /^PG-[0-9a-f]{24}$/;
+
 function publicKey() { return (process.env.WOMPI_PUBLIC_KEY || '').trim(); }
 function integritySecret() { return (process.env.WOMPI_INTEGRITY_SECRET || '').trim(); }
 function eventsSecret() { return (process.env.WOMPI_EVENTS_SECRET || '').trim(); }
@@ -275,6 +281,25 @@ function verifyEventChecksum(body, secret = eventsSecret()) {
   return crypto.timingSafeEqual(Buffer.from(expected.toUpperCase()), Buffer.from(provided.toUpperCase()));
 }
 
+function isPgirasaReference(reference) {
+  return typeof reference === 'string' && PGIRASA_REFERENCE.test(reference);
+}
+
+/**
+ * Le pasa a PGIRASA un evento ya verificado. Lanza si no lo recibio: el
+ * webhook responde 500 y Wompi lo reintenta.
+ */
+async function forwardToPgirasa(body) {
+  const res = await fetch(PGIRASA_EVENTS_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    redirect: 'error',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`PGIRASA respondio ${res.status}`);
+}
+
 /** Consulta una transaccion a Wompi por id (endpoint publico de lectura). */
 async function fetchTransaction(transactionId) {
   const id = String(transactionId || '').trim();
@@ -385,6 +410,8 @@ module.exports = {
   integritySignature,
   buildCheckoutUrl,
   verifyEventChecksum,
+  isPgirasaReference,
+  forwardToPgirasa,
   fetchTransaction,
   applyTransaction,
 };
