@@ -1316,7 +1316,10 @@ const PAUSA_ENTRE_MENSAJES_MS = Number(process.env.WHATSAPP_PAUSA_MS) || 2000;
 
 // Codigos de Twilio que significan "la cuenta o el remitente esta bloqueado":
 // reintentar con los demas destinatarios solo agrava el caso ante Meta.
-const ERRORES_FATALES = new Set([63112, 63113, 63024, 21408]);
+// Por la 315 en Meta (WHATSAPP_PROVIDER_315=meta) llegan codigos de Meta:
+// 131031 cuenta bloqueada, 368 bloqueo temporal por politicas, 131048 limite
+// por spam. No chocan con los de Twilio.
+const ERRORES_FATALES = new Set([63112, 63113, 63024, 21408, 131031, 368, 131048]);
 
 const dormir = (ms) => new Promise(r => setTimeout(r, ms));
 
