@@ -167,6 +167,11 @@ router.post('/wompi/events', eventsLimiter, async (req, res) => {
 
   try {
     if (body.event === 'transaction.updated' && body.data && body.data.transaction) {
+      if (wompi.isPgirasaReference(body.data.transaction.reference)) {
+        await wompi.forwardToPgirasa(body);
+        console.log(`↪️ Wompi: evento de PGIRASA reenviado (${body.data.transaction.reference})`);
+        return res.status(200).json({ ok: true });
+      }
       const result = await wompi.applyTransaction(body.data.transaction);
       if (result) {
         console.log(`💳 Wompi: orden ${result.payment.reference} → ${result.payment.status} (${result.released} pruebas liberadas)`);
