@@ -502,6 +502,16 @@ Ahora el `catch` (fallo de red, no respuesta del servidor) reintenta el **mismo 
 - `backend/tests/whatsapp-sender.test.js` — los números reales de VATCO que fallaban
 - `frontend/pages/evaluator/participants.tsx` — `enviarWhatsAppMasivo()`, reintentos de red por lote
 
+### Línea 315 por Meta (interruptor `WHATSAPP_PROVIDER_315`)
+
+La instancia `brs-shaddai` manda las invitaciones por la línea 315 de BSL (`TWILIO_WHATSAPP_FROM=whatsapp:+573153369631`). Cuando ese número salga de Twilio, `WHATSAPP_PROVIDER_315=meta` hace que `enviarInvitacion()` mande por la API de Meta (`backend/services/whatsapp-meta.js`) en vez de Twilio. **Por defecto es `twilio`**: sin la variable, todo igual que antes. Solo aplica si el remitente es la 315; la instancia `brs` (u otro número) sigue por Twilio aunque la variable diga `meta`. Volver atrás = `WHATSAPP_PROVIDER_315=twilio` en DO.
+
+- Variables: `META_WA_ACCESS_TOKEN`, `META_WA_LINEA_315_PHONE_ID`, `META_WA_API_VERSION` (opcional, `v21.0`). Las `TWILIO_*` se dejan puestas: `isConfigured()` las sigue pidiendo y `TWILIO_TEMPLATE_BRS_INVITACION` es la llave del mapa.
+- Mapa fijo SID de Twilio → plantilla de Meta en `PLANTILLAS_META` (hoy solo `HXb368f…` → `shaddai_saludo_hxb368f…`). Un SID nuevo hay que agregarlo ahí o el envío falla con `META_PLANTILLA_SIN_MAPEO`.
+- Sin respaldo por Twilio: si falta una credencial o variable, la invitación falla con el motivo en `error`.
+- Los códigos de bloqueo de Meta (131031, 368, 131048) frenan el envío masivo igual que los de Twilio (`ERRORES_FATALES`).
+- Pruebas: `backend/tests/whatsapp-meta.test.js`.
+
 ## CO-MARCA POR EMPRESA (logo en la pantalla del participante)
 
 `companies.logo_url` guarda el logo de la empresa, que se muestra **junto** al de la plataforma en el header del participante. NULL = solo la plataforma (comportamiento de siempre).

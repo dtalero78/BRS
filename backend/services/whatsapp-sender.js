@@ -14,7 +14,13 @@
  *   TWILIO_AUTH_TOKEN
  *   TWILIO_WHATSAPP_FROM              ej. whatsapp:+15559533027
  *   TWILIO_TEMPLATE_BRS_INVITACION    SID de la plantilla (HX...)
+ *
+ * Linea 315 por Meta: si TWILIO_WHATSAPP_FROM es la 315 y
+ * WHATSAPP_PROVIDER_315=meta, la invitacion sale por la API de Meta
+ * (services/whatsapp-meta.js). Por defecto, todo sigue por Twilio.
  */
+
+const whatsappMeta = require('./whatsapp-meta');
 
 const ACCOUNT_SID = process.env.TWILIO_ACCOUNT_SID;
 const AUTH_TOKEN = process.env.TWILIO_AUTH_TOKEN;
@@ -80,15 +86,21 @@ async function enviarInvitacion({ telefono, nombre, empresa, token }) {
   if (!to) return { ok: false, error: `Celular invalido: ${telefono || '(vacio)'}` };
   if (!token) return { ok: false, error: 'El participante no tiene link generado' };
 
+  const variables = {
+    1: nombre || 'colaborador',
+    2: empresa || 'tu empresa',
+    3: token,
+  };
+
+  if (whatsappMeta.proveedorParaEnvio(WHATSAPP_FROM) === 'meta') {
+    return whatsappMeta.enviarPlantillaMeta({ to, contentSid: TEMPLATE_SID, variables });
+  }
+
   const body = new URLSearchParams({
     To: `whatsapp:${to}`,
     From: WHATSAPP_FROM,
     ContentSid: TEMPLATE_SID,
-    ContentVariables: JSON.stringify({
-      1: nombre || 'colaborador',
-      2: empresa || 'tu empresa',
-      3: token,
-    }),
+    ContentVariables: JSON.stringify(variables),
   });
 
   try {
