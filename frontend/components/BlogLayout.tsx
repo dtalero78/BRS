@@ -3,6 +3,7 @@ import Head from 'next/head';
 import Link from 'next/link';
 import Image from 'next/image';
 import { marketingOnly } from './MarketingGate';
+import WhatsAppFloat from './WhatsAppFloat';
 
 const allArticles = [
   { slug: 'baremos-oficiales-bateria-riesgo-psicosocial', title: 'Baremos oficiales de la Bateria de Riesgo Psicosocial: Tablas 29 a 34', date: '2026-03-30', readTime: '8 min' },
@@ -198,6 +199,10 @@ function BlogLayout({ title, description, slug, date, readTime, keywords, childr
           </div>
         </div>
       </footer>
+
+      {/* Hasta 2026-12-30 el blog no tenia ninguna via de WhatsApp: un tercio
+          del trafico pago aterrizaba aqui y solo podia leer. */}
+      <WhatsAppFloat label="blog" mensaje="Hola, llegué por el blog y quiero información sobre BRS Digital" />
     </div>
   );
 }
