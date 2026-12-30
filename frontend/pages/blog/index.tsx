@@ -2,6 +2,7 @@ import Head from 'next/head';
 import Link from 'next/link';
 import Image from 'next/image';
 import { marketingOnly } from '../../components/MarketingGate';
+import WhatsAppFloat from '../../components/WhatsAppFloat';
 
 const articles = [
   {
@@ -196,6 +197,10 @@ function BlogIndex() {
           </div>
         </div>
       </footer>
+
+      {/* Esta pagina NO usa BlogLayout (tiene markup propio), asi que el boton
+          hay que ponerlo aparte o /blog queda sin via de WhatsApp. */}
+      <WhatsAppFloat label="blog_index" mensaje="Hola, llegué por el blog y quiero información sobre BRS Digital" />
     </div>
   );
 }
