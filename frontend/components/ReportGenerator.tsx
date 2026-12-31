@@ -6,6 +6,7 @@ import OrganizationalReportModal from './OrganizationalReportModal';
 import PresentationPreview, { type PresentationStatus } from './PresentationPreview';
 import NovedadModal from './NovedadModal';
 import { PENDING_PAYMENT_REF_KEY, formatCop } from './PaymentShared';
+import { BRAND } from '../config/brand';
 
 interface Evaluation {
   id: string;
@@ -76,6 +77,56 @@ const REPORT_TYPES = {
 } as const;
 
 type ReportType = keyof typeof REPORT_TYPES;
+
+// Botón de la presentación: el único relleno del paso 1, para que se note que
+// es algo distinto de los PDF. Usa el azul de la marca, no un color nuevo.
+function PresentationCard({ active, price, onClick }: { active: boolean; price?: string; onClick: () => void }) {
+  const cfg = REPORT_TYPES.presentation;
+  return (
+    <button
+      onClick={onClick}
+      aria-pressed={active}
+      style={{ backgroundColor: BRAND.accent }}
+      className={`group relative overflow-hidden rounded-xl text-left shadow-md transition-all hover:-translate-y-0.5 hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 motion-reduce:transform-none sm:col-span-2 ${
+        active ? 'ring-2 ring-blue-600 ring-offset-2' : ''
+      }`}
+    >
+      <span className="absolute inset-0 bg-gradient-to-r from-transparent to-blue-600" aria-hidden="true" />
+      <span className="relative flex items-center gap-4 p-5">
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-emerald-300 px-2 py-0.5 text-xs font-semibold text-emerald-950">Nuevo</span>
+            {price && <span className="rounded-full bg-white/15 px-2 py-0.5 text-xs font-semibold text-white">{price}</span>}
+          </span>
+          <span className="mt-2 block text-lg font-bold leading-snug text-white" style={{ textWrap: 'balance' } as React.CSSProperties}>{cfg.title}</span>
+          <span className="mt-0.5 block text-sm text-blue-100">{cfg.tagline}</span>
+        </span>
+        {/* Diapositivas en miniatura */}
+        <svg viewBox="0 0 150 92" className="hidden h-24 flex-shrink-0 transition-transform duration-300 group-hover:scale-105 motion-reduce:transform-none sm:block" aria-hidden="true">
+          <g transform="rotate(7 95 50)"><rect x="42" y="10" width="104" height="62" rx="4" fill="#fff" opacity=".35" /></g>
+          <rect x="22" y="16" width="104" height="62" rx="4" fill="#fff" />
+          <rect x="30" y="24" width="2.5" height="9" fill="#00668e" />
+          <rect x="36" y="26" width="42" height="5" rx="1.5" fill="#0f172a" opacity=".75" />
+          {[[40, 26, 14], [48, 34, 10], [56, 18, 20]].map(([y, a, b]) => (
+            <g key={y}>
+              <rect x="30" y={y} width={a} height="5" fill="#029967" />
+              <rect x={30 + a} y={y} width={b} height="5" fill="#f2c744" />
+              <rect x={30 + a + b} y={y} width={56 - a - b} height="5" fill="#e97f2e" />
+            </g>
+          ))}
+          <circle cx="106" cy="50" r="9" fill="none" stroke="#00668e" strokeWidth="6" />
+          <circle cx="106" cy="50" r="9" fill="none" stroke="#03978f" strokeWidth="6" strokeDasharray="22 57" />
+          <rect x="30" y="68" width="60" height="3" rx="1.5" fill="#cbd5e1" />
+        </svg>
+      </span>
+      {active && (
+        <span className="absolute right-3 top-3 flex h-5 w-5 items-center justify-center rounded-full bg-white">
+          <Check className="h-3 w-3 text-blue-700" strokeWidth={3} />
+        </span>
+      )}
+    </button>
+  );
+}
 
 function Step({ number, title, children, hint }: { number: number; title: string; children: React.ReactNode; hint?: string }) {
   return (
@@ -416,6 +467,16 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
         <Step number={1} title="¿Qué informe necesitas?">
           <div className="grid gap-3 sm:grid-cols-2">
             {(['organizational', 'individual', ...(presentationConfig ? ['presentation'] : [])] as ReportType[]).map((type) => {
+              if (type === 'presentation') {
+                return (
+                  <PresentationCard
+                    key={type}
+                    active={reportType === type}
+                    price={presentationConfig?.charged ? formatCop(presentationConfig.priceCop) : undefined}
+                    onClick={() => setReportType(type)}
+                  />
+                );
+              }
               const cfg = REPORT_TYPES[type];
               const Icon = cfg.icon;
               const active = reportType === type;
@@ -423,7 +484,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
                 <button
                   key={type}
                   onClick={() => setReportType(type)}
-                  className={`relative rounded-xl border p-4 text-left transition-all ${type === 'presentation' ? 'sm:col-span-2' : ''} ${
+                  className={`relative rounded-xl border p-4 text-left transition-all ${
                     active
                       ? 'border-blue-600 bg-blue-50/60 ring-1 ring-blue-600'
                       : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'
@@ -436,14 +497,8 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
                     <div className="min-w-0 pr-5">
                       <p className={`font-semibold ${active ? 'text-blue-900' : 'text-gray-900'}`}>
                         {cfg.title}
-                        {type === 'presentation' && (
-                          <span className="ml-2 inline-block rounded-full bg-emerald-100 px-2 py-0.5 align-middle text-xs font-semibold text-emerald-800">Nuevo</span>
-                        )}
                       </p>
-                      <p className="text-xs text-gray-500">
-                        {cfg.tagline}
-                        {type === 'presentation' && presentationConfig?.charged && ` · ${formatCop(presentationConfig.priceCop)}`}
-                      </p>
+                      <p className="text-xs text-gray-500">{cfg.tagline}</p>
                     </div>
                   </div>
                   {active && (
