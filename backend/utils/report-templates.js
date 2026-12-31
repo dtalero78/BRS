@@ -4,6 +4,8 @@
  */
 const { BRAND_NAME } = require('../config/brand');
 const { LEVELS: SOFI_LEVEL_TABLE, classifyFatigue } = require('./calculate-sofi');
+const ui = require('./pdf-theme');
+const { drawTable } = require('./pdf-charts');
 
 // ============================================================
 // DIMENSION & DOMAIN DISPLAY NAMES
@@ -277,15 +279,12 @@ const MARCO_LEGAL_ROWS = [
   ['Decreto 614 de 1984', 'Bases para la organización y administración de la salud ocupacional en el país.']
 ];
 
-function writeMarcoLegal(doc, pageW, drawTableFn) {
-  const m = doc.page.margins.left;
-  doc.fontSize(10).fillColor('#374151').font('Helvetica');
-  doc.text('En Colombia, la legislación en seguridad y salud en el trabajo ha señalado la importancia de evaluar e intervenir los factores psicosociales dentro de las políticas de prevención de riesgos laborales. A continuación se relacionan las principales normas aplicables:', { width: pageW, align: 'justify' });
-  doc.moveDown(0.5);
-  drawTableFn(doc, m, doc.y, pageW,
-    [{ label: 'NORMA', width: 0.28 }, { label: 'OBJETO', width: 0.72 }],
+function writeMarcoLegal(doc) {
+  ui.paragraph(doc, 'En Colombia, la legislación en seguridad y salud en el trabajo ha señalado la importancia de evaluar e intervenir los factores psicosociales dentro de las políticas de prevención de riesgos laborales. A continuación se relacionan las principales normas aplicables:');
+  drawTable(doc,
+    [{ label: 'NORMA', width: 0.26 }, { label: 'OBJETO', width: 0.74 }],
     MARCO_LEGAL_ROWS,
-    { headerBgColor: '#BFDBFE', rowHeight: 14, fontSize: 7 }
+    { boldFirst: true, fontSize: 8.5 }
   );
 }
 
@@ -348,190 +347,46 @@ const EXTRALABORAL_DEFINITIONS = {
 // NEW CONCISE TEXT SECTIONS (matching reference informe)
 // ============================================================
 
-function writeObjetivosMetodologia(doc, pageW, texts = {}) {
-  const objetivoGeneral = texts.objetivoGeneral || '';
+function writeObjetivosMetodologia(doc, texts = {}) {
   const objetivosEspecificos = Array.isArray(texts.objetivosEspecificos) ? texts.objetivosEspecificos : [];
-  const metodologiaInstrumento = texts.metodologiaInstrumento || '';
 
-  const colW = (pageW - 20) / 2;
-  const startY = doc.y;
-  const bannerH = 25;
+  ui.sectionTitle(doc, 'Objetivos');
+  ui.callout(doc, { title: 'General', text: texts.objetivoGeneral || '' });
+  if (objetivosEspecificos.length > 0) {
+    ui.subheading(doc, 'Específicos', { size: 11 });
+    ui.numberedCards(doc, objetivosEspecificos);
+  }
 
-  // LEFT: Objetivos
-  doc.save();
-  doc.rect(doc.page.margins.left, startY, colW, bannerH).fillColor('#B2DFDB').fill();
-  doc.fontSize(11).fillColor('#004D40').font('Helvetica-Bold');
-  doc.text('OBJETIVOS', doc.page.margins.left, startY + 7, { width: colW, align: 'center' });
-  doc.restore();
-
-  let ly = startY + bannerH + 10;
-  doc.fontSize(9).font('Helvetica-Bold').fillColor('#1F2937');
-  doc.text('GENERAL', doc.page.margins.left, ly, { width: colW });
-  ly += 14;
-  doc.fontSize(8).font('Helvetica').fillColor('#374151');
-  doc.text(`• ${objetivoGeneral}`, doc.page.margins.left, ly, { width: colW, align: 'justify' });
-  ly = doc.y + 10;
-
-  doc.fontSize(9).font('Helvetica-Bold').fillColor('#1F2937');
-  doc.text('ESPECÍFICOS', doc.page.margins.left, ly, { width: colW });
-  ly += 14;
-  doc.fontSize(8).font('Helvetica').fillColor('#374151');
-  objetivosEspecificos.forEach(t => {
-    doc.text(`• ${t}`, doc.page.margins.left, ly, { width: colW, align: 'justify' });
-    ly = doc.y + 4;
-  });
-
-  // RIGHT: Metodología
-  const rightX = doc.page.margins.left + colW + 20;
-  doc.save();
-  doc.rect(rightX, startY, colW, bannerH).fillColor('#B2DFDB').fill();
-  doc.fontSize(11).fillColor('#004D40').font('Helvetica-Bold');
-  doc.text('METODOLOGÍA', rightX, startY + 7, { width: colW, align: 'center' });
-  doc.restore();
-
-  let ry = startY + bannerH + 10;
-  doc.fontSize(9).font('Helvetica-Bold').fillColor('#1F2937');
-  doc.text('Instrumento:', rightX, ry, { width: colW });
-  ry += 14;
-  doc.fontSize(8).font('Helvetica').fillColor('#374151');
-  doc.text(metodologiaInstrumento, rightX, ry, { width: colW, align: 'justify' });
-  ry = doc.y + 8;
-
-  const instruments = [
+  ui.sectionTitle(doc, 'Metodología');
+  ui.subheading(doc, 'Instrumento:', { size: 11 });
+  ui.paragraph(doc, texts.metodologiaInstrumento || '', { after: 10 });
+  ui.numberedCards(doc, [
     'Ficha de datos generales.',
     'Cuestionario para la evaluación de factores de riesgo psicosocial intralaboral (forma A y forma B).',
     'Cuestionario de factores de riesgo psicosocial extralaboral.',
     'Cuestionario para la evaluación del estrés.'
-  ];
-  instruments.forEach((inst, i) => {
-    doc.fontSize(8).font('Helvetica').fillColor('#374151');
-    doc.text(`${i + 1}. ${inst}`, rightX, ry, { width: colW });
-    ry = doc.y + 3;
-  });
-
-  doc.y = Math.max(ly, ry) + 10;
+  ], { topBorder: true });
 }
 
-function writeProcedimientos(doc, pageW, texts = {}) {
+function writeProcedimientos(doc, texts = {}) {
   const paras = Array.isArray(texts.procedimiento) ? texts.procedimiento : [];
-  const criterios = texts.criteriosInclusionExclusion || '';
-
-  doc.fontSize(9).font('Helvetica').fillColor('#374151');
-  paras.forEach(p => {
-    doc.text(p, { width: pageW, align: 'justify' });
-    doc.moveDown(0.5);
-  });
-
-  doc.fontSize(9).font('Helvetica-Bold').fillColor('#1F2937');
-  doc.text('Criterios de inclusión y exclusión', { width: pageW });
-  doc.moveDown(0.2);
-  doc.fontSize(8).font('Helvetica').fillColor('#374151');
-  doc.text(criterios, { width: pageW, align: 'justify' });
-  doc.moveDown(0.5);
+  paras.forEach(p => ui.paragraph(doc, p));
+  ui.subheading(doc, 'Criterios de inclusión y exclusión', { size: 11 });
+  ui.paragraph(doc, texts.criteriosInclusionExclusion || '');
 }
 
-function writeDefinicionesIntralaborales(doc, pageW, drawTableFn) {
-  const m = doc.page.margins.left;
+function writeDefinicionesIntralaborales(doc) {
   const rows = [];
-  for (const [domainKey, domain] of Object.entries(INTRALABORAL_DEFINITIONS)) {
+  for (const domain of Object.values(INTRALABORAL_DEFINITIONS)) {
     rows.push({ isDomain: true, label: domain.label });
-    for (const [dimName, def] of Object.entries(domain.dimensions)) {
-      rows.push([dimName, def]);
-    }
+    rows.push(...Object.entries(domain.dimensions));
   }
-
-  // Draw as custom table with domain headers
-  const fontSize = 6.5;
-  const cellPad = 3;
-  const headerH = 18;
-  const rowH = 14;
-  const headerBg = '#B2DFDB';
-  const domainBg = '#E0F2F1';
-  const borderColor = '#B0BEC5';
-  const colWidths = [0.30, 0.70];
-
-  // Table header
-  doc.save();
-  doc.rect(m, doc.y, pageW, headerH).fillColor(headerBg).fill();
-  doc.rect(m, doc.y, pageW, headerH).strokeColor(borderColor).lineWidth(0.5).stroke();
-  doc.fontSize(fontSize).font('Helvetica-Bold').fillColor('#004D40');
-  doc.text('DOMINIO', m + cellPad, doc.y + cellPad, { width: pageW * 0.3 - cellPad * 2 });
-  doc.restore();
-  let currentY = doc.y + headerH;
-
-  rows.forEach(row => {
-    if (currentY + rowH * 2 > doc.page.height - doc.page.margins.bottom - 20) {
-      doc.addPage();
-      currentY = doc.page.margins.top;
-    }
-
-    if (row.isDomain) {
-      doc.save();
-      doc.rect(m, currentY, pageW, rowH).fillColor(domainBg).fill();
-      doc.rect(m, currentY, pageW, rowH).strokeColor(borderColor).lineWidth(0.3).stroke();
-      doc.fontSize(fontSize).font('Helvetica-Bold').fillColor('#004D40');
-      doc.text(row.label, m + cellPad, currentY + cellPad, { width: pageW - cellPad * 2 });
-      doc.restore();
-      currentY += rowH;
-    } else {
-      const textHeight = doc.fontSize(fontSize).font('Helvetica').heightOfString(row[1], { width: pageW * colWidths[1] - cellPad * 2 });
-      const actualRowH = Math.max(rowH, textHeight + cellPad * 2);
-
-      if (currentY + actualRowH > doc.page.height - doc.page.margins.bottom - 20) {
-        doc.addPage();
-        currentY = doc.page.margins.top;
-      }
-
-      doc.save();
-      doc.rect(m, currentY, pageW, actualRowH).strokeColor(borderColor).lineWidth(0.3).stroke();
-      doc.fontSize(fontSize).font('Helvetica-Bold').fillColor('#374151');
-      doc.text(row[0], m + cellPad, currentY + cellPad, { width: pageW * colWidths[0] - cellPad * 2 });
-      doc.fontSize(fontSize).font('Helvetica').fillColor('#374151');
-      doc.text(row[1], m + pageW * colWidths[0] + cellPad, currentY + cellPad, { width: pageW * colWidths[1] - cellPad * 2 });
-      doc.restore();
-      currentY += actualRowH;
-    }
-  });
-
-  doc.y = currentY + 5;
+  drawTable(doc, [{ label: 'DOMINIO', width: 0.3 }, { label: '', width: 0.7 }], rows, { boldFirst: true, fontSize: 8.5 });
 }
 
-function writeDefinicionesExtralaborales(doc, pageW, drawTableFn) {
-  const m = doc.page.margins.left;
-  const fontSize = 6.5;
-  const cellPad = 3;
-  const headerH = 18;
-  const borderColor = '#B0BEC5';
-
-  // Header
-  doc.save();
-  doc.rect(m, doc.y, pageW, headerH).fillColor('#B2DFDB').fill();
-  doc.rect(m, doc.y, pageW, headerH).strokeColor(borderColor).lineWidth(0.5).stroke();
-  doc.fontSize(fontSize).font('Helvetica-Bold').fillColor('#004D40');
-  doc.text('DIMENSIÓN', m + cellPad, doc.y + cellPad, { width: pageW - cellPad * 2 });
-  doc.restore();
-  let currentY = doc.y + headerH;
-
-  for (const [dimName, def] of Object.entries(EXTRALABORAL_DEFINITIONS)) {
-    const textHeight = doc.fontSize(fontSize).font('Helvetica').heightOfString(def, { width: pageW * 0.7 - cellPad * 2 });
-    const rowH = Math.max(14, textHeight + cellPad * 2);
-
-    if (currentY + rowH > doc.page.height - doc.page.margins.bottom - 20) {
-      doc.addPage();
-      currentY = doc.page.margins.top;
-    }
-
-    doc.save();
-    doc.rect(m, currentY, pageW, rowH).strokeColor(borderColor).lineWidth(0.3).stroke();
-    doc.fontSize(fontSize).font('Helvetica-Bold').fillColor('#374151');
-    doc.text(dimName.toUpperCase(), m + cellPad, currentY + cellPad, { width: pageW * 0.30 - cellPad * 2 });
-    doc.fontSize(fontSize).font('Helvetica').fillColor('#374151');
-    doc.text(def, m + pageW * 0.30 + cellPad, currentY + cellPad, { width: pageW * 0.70 - cellPad * 2 });
-    doc.restore();
-    currentY += rowH;
-  }
-
-  doc.y = currentY + 5;
+function writeDefinicionesExtralaborales(doc) {
+  drawTable(doc, [{ label: 'DIMENSIÓN', width: 0.3 }, { label: '', width: 0.7 }],
+    Object.entries(EXTRALABORAL_DEFINITIONS), { boldFirst: true, fontSize: 8.5 });
 }
 
 // ============================================================
@@ -584,28 +439,15 @@ function writeMarcoReferencial(doc, pageW) {
   bullet('En 2025 se expiden además el Decreto 728, sobre promoción de la salud mental y prevención del consumo de sustancias psicoactivas en el ámbito laboral, y las Leyes 2460 (que fortalece la Ley 1616 de 2013 de salud mental) y 2466 (reforma laboral, con disposiciones sobre violencia y acoso en el trabajo).');
 }
 
-function writeMarcoTeorico(doc, pageW) {
-  const p = (text) => {
-    doc.fontSize(10).font('Helvetica').fillColor('#374151');
-    doc.text(text, { width: pageW, align: 'justify' });
-    doc.moveDown(0.5);
-  };
-
-  const def = (term, desc) => {
-    doc.fontSize(10).font('Helvetica-Bold').fillColor('#1F2937');
-    doc.text(`${term}: `, { continued: true, width: pageW });
-    doc.font('Helvetica').fillColor('#374151');
-    doc.text(desc, { width: pageW, align: 'justify' });
-    doc.moveDown(0.4);
-  };
+function writeMarcoTeorico(doc) {
+  const p = text => ui.paragraph(doc, text);
+  const def = (label, text) => ui.list(doc, [{ label: `${label}: `, text }], { after: 0 });
 
   p('En general, cualquier definición de riesgo psicosocial que se utilice debe contemplar que condiciones relacionadas con el individuo, el medio ambiente extralaboral y el medio intralaboral pueden actuar como factores de riesgo o de protección. La interacción dinámica entre estos factores puede afectar la salud y la productividad de las personas.');
 
   p('El estrés puede producir enfermedad a través de dos vías. En primer lugar, los estados emocionales generados por el estrés condicionan la conducta de riesgo; y en segundo lugar, las respuestas fisiológicas de estrés, de ser prolongadas, conllevan a las condiciones de riesgo biológico y a la enfermedad.');
 
-  doc.moveDown(0.5);
-  doc.fontSize(12).font('Helvetica-Bold').fillColor('#1E40AF').text('DEFINICIONES');
-  doc.moveDown(0.5);
+  ui.subheading(doc, 'DEFINICIONES');
 
   def('Trabajo', 'Toda actividad humana remunerada o no, dedicada a la producción, comercialización, transformación, venta o distribución de bienes o servicios.');
   def('Riesgo', 'Probabilidad de ocurrencia de una enfermedad, lesión o daño en un grupo dado.');
@@ -616,79 +458,6 @@ function writeMarcoTeorico(doc, pageW) {
   def('Carga física', 'Esfuerzo fisiológico que demanda la ocupación, generalmente se da en términos de postura corporal, fuerza, movimiento y traslado de cargas.');
   def('Carga mental', 'Demanda de actividad cognoscitiva que implica la tarea. Algunas de las variables relacionadas con la carga mental son: las exigencias de procesamiento cognitivo, memoria, atención y toma de decisiones.');
   def('Acoso laboral', 'Toda conducta persistente y demostrable, ejercida sobre un empleado, un jefe o superior jerárquico inmediato o mediato, un compañero de trabajo o un subalterno, encaminada a infundir miedo, intimidación, terror y angustia.');
-}
-
-function writeMetodologia(doc, pageW, drawTableFn) {
-  const p = (text) => {
-    doc.fontSize(10).font('Helvetica').fillColor('#374151');
-    doc.text(text, { width: pageW, align: 'justify' });
-    doc.moveDown(0.5);
-  };
-
-  p('Para la identificación de los dominios y dimensiones que se evalúan con los instrumentos de la batería se toma como referencia la definición de factores psicosociales del Ministerio de la Protección Social. El modelo sobre el cual se basa el presente instrumento reconoce cuatro dominios de factores psicosociales intralaborales: demandas del trabajo, control sobre el trabajo, liderazgo y relaciones sociales en el trabajo y recompensas.');
-
-  p('A continuación se relacionan los dominios y dimensiones que se evalúan en los factores intralaborales, extralaborales e individuales:');
-
-  // Tabla 1: Condiciones Intralaborales
-  doc.moveDown(0.3);
-  doc.fontSize(9).font('Helvetica-Bold').fillColor('#1F2937').text('Tabla 1. Condiciones Intralaborales');
-  doc.moveDown(0.3);
-
-  const m = doc.page.margins.left;
-  const intralaboralRows = [
-    ['Liderazgo y Relaciones\nSociales en el Trabajo', 'Características del liderazgo\nRelaciones sociales en el trabajo\nRetroalimentación del desempeño\nRelación con los colaboradores (Forma A)'],
-    ['Control sobre el Trabajo', 'Claridad de rol\nCapacitación\nParticipación y manejo del cambio\nOportunidades para el uso y desarrollo de habilidades\nControl y autonomía sobre el trabajo'],
-    ['Demandas del Trabajo', 'Demandas ambientales y de esfuerzo físico\nDemandas emocionales\nDemandas cuantitativas\nInfluencia del trabajo sobre el entorno extralaboral\nExigencias de responsabilidad del cargo (Forma A)\nDemandas de carga mental\nConsistencia del rol (Forma A)\nDemandas de la jornada de trabajo'],
-    ['Recompensas', 'Reconocimiento y compensación\nRecompensas derivadas de la pertenencia a la organización']
-  ];
-
-  drawTableFn(doc, m, doc.y, pageW,
-    [{ label: 'DOMINIO', width: 0.3 }, { label: 'DIMENSIONES', width: 0.7 }],
-    intralaboralRows,
-    { headerBgColor: '#BFDBFE', rowHeight: 14, fontSize: 7 }
-  );
-
-  doc.moveDown(1);
-
-  // Tabla 2: Condiciones Extralaborales
-  doc.fontSize(9).font('Helvetica-Bold').fillColor('#1F2937').text('Tabla 2. Condiciones Extralaborales');
-  doc.moveDown(0.3);
-
-  const extralaboralRows = [
-    ['Tiempo fuera del trabajo'],
-    ['Relaciones familiares'],
-    ['Comunicación y relaciones interpersonales'],
-    ['Situación económica del grupo familiar'],
-    ['Características de la vivienda y de su entorno'],
-    ['Influencia del entorno extralaboral sobre el trabajo'],
-    ['Desplazamiento vivienda - trabajo - vivienda']
-  ];
-
-  drawTableFn(doc, m, doc.y, pageW * 0.6,
-    [{ label: 'CONDICIONES EXTRALABORALES', width: 1.0 }],
-    extralaboralRows,
-    { headerBgColor: '#BFDBFE', rowHeight: 14, fontSize: 7 }
-  );
-
-  doc.moveDown(1);
-
-  // Tabla 3: Escala de medición
-  doc.fontSize(9).font('Helvetica-Bold').fillColor('#1F2937').text('Tabla 3. Escala de Medición e Interpretación');
-  doc.moveDown(0.3);
-
-  const riskRows = [
-    ['Sin Riesgo', 'Ausencia de riesgo o riesgo tan bajo que no amerita desarrollar actividades de intervención. Las dimensiones y dominios que se encuentren bajo esta categoría serán objeto de acciones o programas de promoción.'],
-    ['Riesgo Bajo', 'No se espera que los factores psicosociales que obtengan puntuaciones de este nivel estén relacionados con síntomas o respuestas de estrés significativas. Las dimensiones y dominios que se encuentren bajo esta categoría serán objeto de acciones o programas de intervención a fin de mantenerlos en los niveles de riesgo más bajos posibles.'],
-    ['Riesgo Medio', 'Nivel de riesgo en el que se esperaría una respuesta de estrés moderada. Las dimensiones y dominios que se encuentren bajo esta categoría ameritan observación y acciones sistemáticas de intervención para prevenir efectos perjudiciales en la salud.'],
-    ['Riesgo Alto', 'Nivel de riesgo que tiene una importante posibilidad de asociación con respuestas de estrés alto y por tanto, las dimensiones y dominios que se encuentren bajo esta categoría requieren intervención en el marco de un sistema de vigilancia epidemiológica.'],
-    ['Riesgo Muy Alto', 'Nivel de riesgo con amplia posibilidad de asociarse a respuestas muy altas de estrés. Por consiguiente, las dimensiones y dominios que se encuentren bajo esta categoría requieren intervención inmediata en el marco de un sistema de vigilancia epidemiológica.']
-  ];
-
-  drawTableFn(doc, m, doc.y, pageW,
-    [{ label: 'NIVEL DE RIESGO', width: 0.2 }, { label: 'INTERPRETACIÓN', width: 0.8 }],
-    riskRows,
-    { headerBgColor: '#BFDBFE', rowHeight: 14, fontSize: 7 }
-  );
 }
 
 function writeProcedimiento(doc, pageW) {
@@ -1229,15 +998,6 @@ function generateDemographicAnalysis(kind, distribution, populationTotal) {
 }
 
 // ============================================================
-// PIE CHART COLORS
-// ============================================================
-const DEMOGRAPHIC_COLORS = [
-  '#3B82F6', '#EAB308', '#10B981', '#F97316', '#EF4444',
-  '#8B5CF6', '#EC4899', '#06B6D4', '#84CC16', '#F59E0B',
-  '#6366F1', '#14B8A6'
-];
-
-// ============================================================
 // SOFI-SM (FATIGA LABORAL) - instrumento complementario
 // ============================================================
 // Orden de presentación de las dimensiones (el del artículo original).
@@ -1392,7 +1152,6 @@ module.exports = {
   writeMarcoLegal,
   INTRALABORAL_DEFINITIONS,
   EXTRALABORAL_DEFINITIONS,
-  DEMOGRAPHIC_COLORS,
   ORG_TEXT_FIELDS,
   ORG_TEXT_FIELD_MAP,
   buildDefaultOrgTexts,
@@ -1403,7 +1162,6 @@ module.exports = {
   writeIntroduccion,
   writeMarcoReferencial,
   writeMarcoTeorico,
-  writeMetodologia,
   writeProcedimiento,
   buildCoverageText,
   writeObjetivosMetodologia,
