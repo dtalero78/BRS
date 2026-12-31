@@ -143,13 +143,22 @@ function Step({ number, title, children, hint }: { number: number; title: string
   );
 }
 
+const PRESENTATION_SELECTION_KEY = 'brs_presentation_selection';
+
 // "12-15" → ['12', '15']. Lo usa el regreso del pago (payments/result) para dejar
 // elegidas las mismas evaluaciones que se compraron; "1" a secas abre la sección.
 function presentationFromUrl(): string[] | null {
   if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
   if (!params.has('presentacion')) return null;
-  return (params.get('evaluaciones') || '').split('-').filter((v) => /^\d+$/.test(v));
+  const ids = (v: string | null) => (v || '').split('-').filter((x) => /^\d+$/.test(x));
+  const deUrl = ids(params.get('evaluaciones'));
+  // La orden guarda qué evaluaciones se compraron, no cuál era la principal (la
+  // que pone los textos). Ese orden se recuerda en el navegador al pagar.
+  let elegidas: string[] = [];
+  try { elegidas = ids(sessionStorage.getItem(PRESENTATION_SELECTION_KEY)); } catch {}
+  const mismas = elegidas.length === deUrl.length && elegidas.every((id) => deUrl.includes(id));
+  return mismas ? elegidas : deUrl;
 }
 
 const ReportGenerator: React.FC<ReportGeneratorProps> = ({
@@ -180,6 +189,18 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
   const [showPreview, setShowPreview] = useState(false);
   const [showVideo, setShowVideo] = useState(false);
   const [isPaying, setIsPaying] = useState(false);
+  // Se incrementa para volver a consultar: pudo pagarse en otra pestaña.
+  const [presentationVersion, setPresentationVersion] = useState(0);
+
+  // "Atrás" desde Wompi puede devolver la página tal como quedó, con el botón
+  // en "Abriendo Wompi…".
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) { setIsPaying(false); setPresentationVersion((v) => v + 1); }
+    };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -229,7 +250,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
       }
     })();
     return () => { vigente = false; };
-  }, [reportType, selectedEvaluation, extraKey]);
+  }, [reportType, selectedEvaluation, extraKey, presentationVersion]);
 
   const closePreview = useCallback(() => setShowPreview(false), []);
 
@@ -243,12 +264,16 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
       });
       const data = await res.json().catch(() => ({} as any));
       if (!res.ok) throw new Error(data.message || data.error || 'No se pudo iniciar el pago');
-      try { sessionStorage.setItem(PENDING_PAYMENT_REF_KEY, data.payment.reference); } catch {}
+      try {
+        sessionStorage.setItem(PENDING_PAYMENT_REF_KEY, data.payment.reference);
+        sessionStorage.setItem(PRESENTATION_SELECTION_KEY, [selectedEvaluation, ...extraEvaluationIds].join('-'));
+      } catch {}
       // Sale de la app: Wompi cobra y devuelve a /evaluator/payments/result.
       window.location.href = data.checkoutUrl;
     } catch (error) {
       alert(error instanceof Error ? error.message : 'No se pudo iniciar el pago');
       setIsPaying(false);
+      setPresentationVersion((v) => v + 1);
     }
   };
 
@@ -322,6 +347,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
     } catch (error) {
       console.error('Error generating presentation:', error);
       alert(error instanceof Error ? error.message : 'Error al generar la presentación');
+      setPresentationVersion((v) => v + 1);
     } finally {
       setIsGenerating(false);
     }
@@ -422,6 +448,12 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
             la presentación se arma con esos resultados.
           </p>
         )}
+        {porPagar && presentation.paymentInProcess && (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            Tu pago está en proceso: Wompi todavía no lo confirma. No pagues otra vez.{' '}
+            <Link href="/evaluator/payments" className="font-semibold underline">Verificar en Pagos</Link>
+          </p>
+        )}
         <div className="flex flex-col gap-3 sm:flex-row">
           {!showPreview && !presentation.purchased && (
             <button onClick={() => setShowPreview(true)} className={secundario}>
@@ -431,7 +463,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
           {porPagar && !presentation.purchased && (
             <button
               onClick={payPresentation}
-              disabled={isPaying || presentation.unpaidTests > 0 || !presentation.paymentsReady}
+              disabled={isPaying || presentation.unpaidTests > 0 || presentation.paymentInProcess || !presentation.paymentsReady}
               className={primario}
             >
               <CreditCard className="h-4 w-4" />
@@ -451,7 +483,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
           {porPagar && !presentation.purchased
             ? !presentation.paymentsReady
               ? 'La pasarela de pagos no está disponible en este momento. Contacta al administrador.'
-              : `Pago único por ${presentation.evaluationCount > 1 ? `esta combinación de ${presentation.evaluationCount} evaluaciones` : 'esta evaluación'}: la descargas las veces que quieras.`
+              : `Pago único por ${presentation.evaluationCount > 1 ? `esta combinación de ${presentation.evaluationCount} evaluaciones` : 'esta evaluación'}. Si después responden más personas, sus pruebas se pagan aparte.`
             : presentation.canDownload && presentation.charged && !presentation.purchased
               ? 'Como administrador la descargas sin pagar. Los evaluadores ven aquí el botón de pago.'
               : 'Es un archivo .pptx que puedes editar en PowerPoint, Keynote o Google Slides. Usa las recomendaciones guardadas en el informe organizacional.'}

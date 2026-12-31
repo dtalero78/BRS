@@ -12,7 +12,7 @@ const { drawBarList, drawDonutChart, drawGauge, drawLevelCards, drawTable, drawC
 const { aggregateDemographics, aggregateExtendedDemographics, aggregateResultsByForm, summarizeSofi, getAtRiskDimensions, aggregateStressTypology, buildRiskPrioritizationMatrix, aggregateResultsByArea, aggregateResultsByCargo, buildDemandasPorCargo, resolveFicha, sumCounts } = require('../utils/report-data-aggregator');
 const templates = require('../utils/report-templates');
 const { buildOrganizationalPresentation } = require('../utils/presentation-pptx');
-const { resolveReportEvaluations, reportEvaluationName, countUnpaidTests, isPresentationPurchased } = require('../utils/report-access');
+const { resolveReportEvaluations, reportEvaluationName, countUnpaidTests, isPresentationPurchased, applicableTextOverrides } = require('../utils/report-access');
 const { BRAND_NAME, PRESENTATION_ENABLED } = require('../config/brand');
 
 // ============================================================
@@ -364,7 +364,7 @@ async function loadOrganizationalData(req, { withIndividualSummaries = true } = 
     totalEvaluated: aggResults.population.total,
     city: templates.resolveReportCity(demographics)
   });
-  const savedOverrides = parseJsonMaybe(evaluation.report_text_overrides);
+  const savedOverrides = applicableTextOverrides(parseJsonMaybe(evaluation.report_text_overrides), esConsolidado);
   let reportTexts = templates.mergeOrgTexts(defaultTexts, savedOverrides);
   if (inlineTexts) {
     reportTexts = templates.mergeOrgTexts(reportTexts, inlineTexts);
@@ -591,9 +591,7 @@ router.get('/organizational/texts', auth, async (req, res) => {
     // Consolidado: los textos guardados son de la evaluación principal; los que
     // dependen de la población (conclusiones con el número de evaluados, ciudad)
     // se toman de los defaults calculados sobre todas.
-    const overridesAplicables = evalIds.length > 1 && savedOverrides
-      ? Object.fromEntries(Object.entries(savedOverrides).filter(([k]) => k !== 'conclusiones' && k !== 'ciudad'))
-      : savedOverrides;
+    const overridesAplicables = applicableTextOverrides(savedOverrides, evalIds.length > 1);
     const texts = templates.mergeOrgTexts(defaults, overridesAplicables);
 
     res.json({

@@ -71,19 +71,17 @@ export default function PaymentResult() {
         setError(data.error || data.message || 'No se pudo verificar el pago.');
         return;
       }
-      const p: Payment = data.payment;
+      let p: Payment = data.payment;
+      // Detalle con lo que cubre la orden. Se pide también con el pago pendiente:
+      // de ahí sale el enlace para volver a la misma presentación.
+      const det = await fetch(`${API_URL}/api/payments/${encodeURIComponent(p.reference)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => null);
+      if (det?.ok) p = { ...(await det.json()).payment, status: p.status };
       setPayment(p);
 
       if (p.status === 'approved' || p.status === 'declined' || p.status === 'voided' || p.status === 'error') {
         try { sessionStorage.removeItem(PENDING_PAYMENT_REF_KEY); } catch {}
-        // Detalle con las pruebas liberadas.
-        const det = await fetch(`${API_URL}/api/payments/${encodeURIComponent(p.reference)}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (det.ok) {
-          const d = await det.json();
-          setPayment(d.payment);
-        }
       } else if (id && retries.current < MAX_AUTO_RETRIES) {
         retries.current += 1;
         setTimeout(() => verify(id, ref), RETRY_MS);

@@ -22,12 +22,13 @@ jest.mock('../config/database', () => {
       }
       if (/^results/.test(tabla)) return mockState.hasResults ? [{ id: 1 }] : [];
       if (/^participant_evaluations/.test(tabla)) return [{ c: mockState.unpaid }];
+      if (/^payments/.test(tabla) && f.where.status === 'pending') return mockState.pending ? [{ reference: 'BRSP-1', wompi_transaction_id: 'tx-1234' }] : [];
       if (/^payments/.test(tabla)) return mockState.approved.includes(f.where.presentation_key) && f.where.status === 'approved' && f.where.kind === 'presentation' ? [{ id: 7 }] : [];
       if (/^users/.test(tabla)) return [{ email: 'e@x.co', full_name: 'Eva' }];
       return [];
     };
     const q = {};
-    for (const m of ['join', 'leftJoin', 'select', 'whereNull', 'whereExists', 'whereRaw', 'orderBy', 'count']) q[m] = () => q;
+    for (const m of ['join', 'leftJoin', 'select', 'whereNull', 'whereExists', 'whereRaw', 'orderBy', 'count', 'whereNotNull']) q[m] = () => q;
     q.whereIn = (col, v) => { if (col === 'e.id') f.ids = v.map(String); if (col === 'e.company_id') f.companyIds = v; return q; };
     q.where = (a, b) => { Object.assign(f.where, typeof a === 'object' ? a : { [a]: b }); return q; };
     q.first = async () => rows()[0];
@@ -52,7 +53,7 @@ app.use('/payments', require('../routes/payments'));
 app.use('/reports', require('../routes/reports'));
 const { presentationKey } = require('../utils/report-access');
 
-beforeEach(() => Object.assign(mockState, { evaluations: EVALS, companies: [1], unpaid: 0, hasResults: true, approved: [], inserted: [] }));
+beforeEach(() => Object.assign(mockState, { evaluations: EVALS, companies: [1], unpaid: 0, hasResults: true, approved: [], inserted: [], pending: false }));
 
 const checkout = (body) => request(app).post('/payments/presentation/checkout').send(body);
 const descargar = (body) => request(app).post('/reports/presentation').send(body);
@@ -79,6 +80,31 @@ describe('compra de la presentación', () => {
     mockState.hasResults = true; mockState.approved = ['12'];
     expect((await checkout({ evaluationId: 12 })).body.error).toBe('ALREADY_PURCHASED');
     expect(mockState.inserted).toHaveLength(0);
+  });
+
+  test('con un pago en proceso no abre otra orden, salvo que Wompi diga que se rechazó', async () => {
+    const wompi = require('../services/wompi');
+    mockState.pending = true;
+    const consulta = jest.spyOn(wompi, 'fetchTransaction').mockRejectedValue(new Error('sin red'));
+    const aplica = jest.spyOn(wompi, 'applyTransaction');
+    expect((await checkout({ evaluationId: 12 })).body.error).toBe('PAYMENT_IN_PROCESS');
+    consulta.mockResolvedValue({ reference: 'BRSP-1' });
+    aplica.mockResolvedValue({ payment: { status: 'pending' } });
+    expect((await checkout({ evaluationId: 12 })).body.error).toBe('PAYMENT_IN_PROCESS');
+    aplica.mockResolvedValue({ payment: { status: 'approved' } });
+    expect((await checkout({ evaluationId: 12 })).body.error).toBe('ALREADY_PURCHASED');
+    expect(mockState.inserted).toHaveLength(0);
+    aplica.mockResolvedValue({ payment: { status: 'declined' } });
+    expect((await checkout({ evaluationId: 12 })).status).toBe(201);
+    consulta.mockRestore(); aplica.mockRestore();
+  });
+
+  test('un consolidado no hereda la ciudad ni las conclusiones de una sola evaluación', () => {
+    const { applicableTextOverrides } = require('../utils/report-access');
+    const t = { ciudad: 'CALI', conclusiones: ['52 personas'], recomendaciones: ['x'] };
+    expect(applicableTextOverrides(t, true)).toEqual({ recomendaciones: ['x'] });
+    expect(applicableTextOverrides(t, false)).toBe(t);
+    expect(applicableTextOverrides(null, true)).toBeNull();
   });
 
   test('una evaluación ajena no se puede ver, pagar ni descargar', async () => {
@@ -109,7 +135,7 @@ describe('vista previa', () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ purchased: false, canDownload: false, priceCop: 45000 });
     expect(Object.keys(res.body.cover).sort()).toEqual(['author', 'companyName', 'dateLine', 'evaluationName', 'logoImage']);
-    expect(Object.keys(res.body).sort()).toEqual(['available', 'canDownload', 'charged', 'cover', 'evaluationCount', 'hasResults', 'paymentsReady', 'priceCop', 'purchased', 'sandbox', 'unpaidTests']);
+    expect(Object.keys(res.body).sort()).toEqual(['available', 'canDownload', 'charged', 'cover', 'evaluationCount', 'hasResults', 'paymentInProcess', 'paymentsReady', 'priceCop', 'purchased', 'sandbox', 'unpaidTests']);
   });
   test('el administrador descarga sin comprar', async () => {
     const res = await request(app).get('/payments/presentation?evaluationId=99').set('x-admin', '1');

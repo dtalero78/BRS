@@ -389,6 +389,15 @@ async function applyTransaction(transaction) {
     };
     let released = 0;
 
+    // Dos checkouts abiertos a la vez pueden aprobarse los dos. La plata ya
+    // entro: queda en el log para devolver uno.
+    if (status === 'approved' && payment.kind === 'presentation') {
+      const otra = await trx('payments')
+        .where({ kind: 'presentation', presentation_key: payment.presentation_key, status: 'approved' })
+        .first('reference');
+      if (otra) console.error(`⚠️ Wompi: presentacion pagada DOS veces: ${otra.reference} y ${payment.reference}. Hay que devolver una.`);
+    }
+
     if (status === 'approved') {
       update.approved_at = transaction.finalized_at ? new Date(transaction.finalized_at) : new Date();
       const itemIds = (await trx('payment_items').where('payment_id', payment.id).pluck('participant_evaluation_id'));

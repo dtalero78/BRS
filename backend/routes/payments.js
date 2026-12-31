@@ -34,6 +34,7 @@ const { auth, authorize, getOwnedCompanyIds, isSuperAdmin } = require('../middle
 const { REQUIRE_PAID_EVALUATION, PRESENTATION_ENABLED, BRAND_NAME } = require('../config/brand');
 const {
   resolveReportEvaluations, reportEvaluationName, countUnpaidTests, presentationKey, isPresentationPurchased,
+  findPaymentInProcess, applicableTextOverrides,
 } = require('../utils/report-access');
 const { coverContent } = require('../utils/presentation-pptx');
 const { resolveReportCity } = require('../utils/report-templates');
@@ -239,8 +240,9 @@ function presentationConfig() {
 async function presentationState(user, evaluationId, evaluationIds) {
   const scope = await resolveReportEvaluations(user, evaluationId, evaluationIds);
   if (scope.http) return scope;
-  const [purchased, unpaidTests, conResultados] = await Promise.all([
+  const [purchased, enProceso, unpaidTests, conResultados] = await Promise.all([
     isPresentationPurchased(scope.evalIds),
+    findPaymentInProcess(scope.evalIds),
     REQUIRE_PAID_EVALUATION ? countUnpaidTests(scope.rows) : 0,
     db('results as r')
       .join('participant_evaluations as pe', 'r.participant_evaluation_id', 'pe.id')
@@ -248,7 +250,7 @@ async function presentationState(user, evaluationId, evaluationIds) {
       .whereIn('r.questionnaire_type', ['intralaboral_a', 'intralaboral_b'])
       .first('r.id'),
   ]);
-  return { ...scope, purchased, unpaidTests, hasResults: !!conResultados };
+  return { ...scope, purchased, enProceso, unpaidTests, hasResults: !!conResultados };
 }
 
 router.get('/presentation', async (req, res) => {
@@ -266,6 +268,7 @@ router.get('/presentation', async (req, res) => {
       .first('email', 'full_name', 'professional_title', 'license_number', 'logo_image');
     let overrides = state.principal.report_text_overrides;
     try { if (typeof overrides === 'string') overrides = JSON.parse(overrides); } catch (e) { overrides = null; }
+    overrides = applicableTextOverrides(overrides, state.rows.length > 1);
     // La ciudad sale de donde la toma la presentacion: la que escribio el
     // evaluador o, si no, la de las fichas de las personas con resultados.
     let ciudad = overrides && overrides.ciudad;
@@ -292,6 +295,7 @@ router.get('/presentation', async (req, res) => {
     res.json({
       ...config,
       purchased: state.purchased,
+      paymentInProcess: !state.purchased && !!state.enProceso,
       hasResults: state.hasResults,
       unpaidTests: state.unpaidTests,
       canDownload: state.hasResults && (admin || !config.charged || (state.purchased && state.unpaidTests === 0)),
@@ -327,6 +331,27 @@ router.post('/presentation/checkout', async (req, res) => {
     }
     if (state.purchased) {
       return res.status(409).json({ error: 'ALREADY_PURCHASED', message: 'Esta presentación ya está pagada. Descárgala sin costo.' });
+    }
+    // Un PSE sin resolver: antes de dejar pagar otra vez se le pregunta a Wompi
+    // en que quedo. Si sigue pendiente (o no contesta) no se abre otra orden:
+    // aprobarse las dos seria cobrar $90.000 por una presentacion.
+    if (state.enProceso) {
+      let estado = 'pending';
+      try {
+        const result = await wompi.applyTransaction(await wompi.fetchTransaction(state.enProceso.wompi_transaction_id));
+        if (result) estado = result.payment.status;
+      } catch (e) {
+        console.warn('Wompi: no se pudo consultar el pago en proceso:', e.message);
+      }
+      if (estado === 'approved') {
+        return res.status(409).json({ error: 'ALREADY_PURCHASED', message: 'Tu pago anterior ya fue aprobado. Descarga la presentación.' });
+      }
+      if (estado === 'pending') {
+        return res.status(409).json({
+          error: 'PAYMENT_IN_PROCESS',
+          message: 'Ya tienes un pago de esta presentación en proceso. Espera a que Wompi lo confirme para no pagar dos veces.',
+        });
+      }
     }
 
     const amountInCents = config.priceCop * 100;

@@ -95,7 +95,36 @@ async function isPresentationPurchased(evalIds) {
   return !!row;
 }
 
+/**
+ * Orden de esta presentación que Wompi ya recibió y todavía no resuelve (PSE y
+ * Bancolombia tardan). Una orden `pending` SIN transacción es solo alguien que
+ * abrió el checkout y lo cerró: esa no cuenta, o nadie podría reintentar.
+ * Pasadas 24 h se deja de esperar, por si el aviso final nunca llegó.
+ */
+async function findPaymentInProcess(evalIds) {
+  const row = await db('payments')
+    .where({ kind: 'presentation', presentation_key: presentationKey(evalIds), status: 'pending' })
+    .whereNotNull('wompi_transaction_id')
+    .where('created_at', '>', new Date(Date.now() - 24 * 60 * 60 * 1000))
+    .orderBy('id', 'desc')
+    .first('reference', 'wompi_transaction_id');
+  return row || null;
+}
+
+/**
+ * Textos guardados que aplican a este informe. En un consolidado los que
+ * dependen de la población (conclusiones con el número de evaluados, ciudad)
+ * son de la evaluación principal y no describen al conjunto: se descartan.
+ */
+function applicableTextOverrides(overrides, isConsolidated) {
+  if (!overrides || !isConsolidated) return overrides;
+  const { conclusiones, ciudad, ...resto } = overrides;
+  return resto;
+}
+
 module.exports = {
+  findPaymentInProcess,
+  applicableTextOverrides,
   resolveReportEvaluations,
   reportEvaluationName,
   countUnpaidTests,

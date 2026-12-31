@@ -1121,6 +1121,7 @@ Lo único derivado es `buildHeadline()` (sumas y porcentajes sobre conteos que e
 - **La orden aprobada ES la liberación** (`isPresentationPurchased()`); no hay una segunda marca que se pueda desincronizar. `applyTransaction()` no cambió.
 - **Las pruebas siguen yendo primero.** La presentación trae los mismos resultados que el informe, así que con pruebas sin pagar no se descarga — ni se deja pagar (`409 TESTS_UNPAID`): cobrar algo que después no baja sería peor. `evaluations.paid` (cortesía del admin) libera las pruebas, no la presentación.
 - El checkout y la descarga validan con las mismas funciones de `utils/report-access.js`, que también usa el informe organizacional.
+- **Pago en proceso (PSE)**: con una orden `pending` que Wompi ya recibió (tiene `wompi_transaction_id`, menos de 24 h) el checkout le pregunta a Wompi y, si sigue pendiente, responde `409 PAYMENT_IN_PROCESS`. Dos pestañas abiertas a la vez aún pueden pagar doble: queda en el log como "pagada DOS veces" y se devuelve a mano.
 - Super-admin descarga sin pagar.
 - **Licenciatarios** (`BRAND_REQUIRE_PAID_EVALUATION=false`): la opción **no aparece** salvo `BRAND_PRESENTATION=true`, y ahí es sin costo.
 

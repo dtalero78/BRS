@@ -87,7 +87,8 @@ export default function EvaluatorDashboard() {
     }
   };
 
-  useFlowKeyboard([
+  // Con la novedad abierta las letras no deben navegar por detrás.
+  useFlowKeyboard(showNovedad ? [] : [
     { key: 'A', href: '/evaluator/companies' },
     { key: 'B', href: '/evaluator/evaluations' },
     { key: 'C', href: '/evaluator/participants' },

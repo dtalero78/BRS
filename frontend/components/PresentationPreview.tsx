@@ -1,5 +1,6 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Lock, X } from 'lucide-react';
+import useDialog from '../hooks/useDialog';
 
 /** Respuesta de GET /api/payments/presentation. */
 export interface PresentationStatus {
@@ -10,6 +11,8 @@ export interface PresentationStatus {
   sandbox: boolean;
   priceCop: number;
   purchased: boolean;
+  /** Wompi ya recibió un pago y todavía no lo resuelve. */
+  paymentInProcess: boolean;
   hasResults: boolean;
   /** Pruebas con resultados sin pagar: van primero que la presentación. */
   unpaidTests: number;
@@ -101,18 +104,12 @@ export default function PresentationPreview({ status, actions, onClose }: {
   actions: ReactNode;
   onClose: () => void;
 }) {
-  const closeRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const dialogRef = useDialog(onClose);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4" onClick={onClose}>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Vista previa de la presentación"
@@ -124,7 +121,7 @@ export default function PresentationPreview({ status, actions, onClose }: {
             <h3 className="text-base font-semibold text-gray-900">Vista previa de tu presentación</h3>
             <p className="truncate text-xs text-gray-500">{status.cover.companyName} · {status.cover.evaluationName}</p>
           </div>
-          <button ref={closeRef} onClick={onClose} aria-label="Cerrar" className="rounded-md p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-700">
+          <button onClick={onClose} aria-label="Cerrar" className="rounded-md p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-700">
             <X className="h-5 w-5" />
           </button>
         </div>

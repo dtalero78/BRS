@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
 import { X } from 'lucide-react';
+import useDialog from '../hooks/useDialog';
 
 /**
  * Novedad de la plataforma: un video corto, sin sonido y en bucle, en una
@@ -16,7 +17,7 @@ const NOVEDAD = {
   id: 'presentacion-powerpoint',
   titulo: 'Tu informe, ahora también en PowerPoint',
   texto:
-    'En Reportes puedes descargar la presentación para exponerle los resultados a la empresa: gráficas editables, notas para el orador y plan de intervención. Mira la vista previa antes de pagarla.',
+    'En Reportes puedes descargar la presentación para exponerle los resultados a la empresa: gráficas editables, notas para el orador y plan de intervención. Empieza por la vista previa.',
   video: '/novedades/presentacion-powerpoint.mp4',
   poster: '/novedades/presentacion-powerpoint.jpg',
   href: '/evaluator/reports?presentacion=1',
@@ -45,7 +46,6 @@ function marcarVista(userId: number | string) {
 }
 
 export default function NovedadModal({ userId, onClose }: { userId?: number | string; onClose: () => void }) {
-  const closeRef = useRef<HTMLButtonElement>(null);
   // Quien pidió menos movimiento decide cuándo reproducirlo.
   const [quieto] = useState(() =>
     typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
@@ -55,17 +55,12 @@ export default function NovedadModal({ userId, onClose }: { userId?: number | st
     onClose();
   };
 
-  useEffect(() => {
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') cerrar(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const dialogRef = useDialog(cerrar);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3" onClick={cerrar}>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={`Novedad: ${NOVEDAD.titulo}`}
@@ -73,7 +68,6 @@ export default function NovedadModal({ userId, onClose }: { userId?: number | st
         onClick={(e) => e.stopPropagation()}
       >
         <button
-          ref={closeRef}
           onClick={cerrar}
           aria-label="Cerrar"
           className="absolute right-3 top-3 z-10 rounded-full bg-white/90 p-2 text-gray-600 shadow hover:text-gray-900"
