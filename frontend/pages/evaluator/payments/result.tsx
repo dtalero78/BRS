@@ -77,7 +77,8 @@ export default function PaymentResult() {
       const det = await fetch(`${API_URL}/api/payments/${encodeURIComponent(p.reference)}`, {
         headers: { Authorization: `Bearer ${token}` },
       }).catch(() => null);
-      if (det?.ok) p = { ...(await det.json()).payment, status: p.status };
+      const detalle = det?.ok ? await det.json().catch(() => null) : null;
+      if (detalle?.payment) p = { ...detalle.payment, status: p.status };
       setPayment(p);
 
       if (p.status === 'approved' || p.status === 'declined' || p.status === 'voided' || p.status === 'error') {

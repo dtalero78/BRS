@@ -234,15 +234,32 @@ function presentationConfig() {
 }
 
 /**
+ * Un PSE sin resolver: se le pregunta a Wompi en que quedo, por si el aviso no
+ * llego. Mientras siga pendiente (o Wompi no conteste) no se deja pagar otra
+ * vez: aprobarse las dos ordenes seria cobrar $90.000 por una presentacion.
+ */
+async function settlePaymentInProcess(evalIds) {
+  const enProceso = await findPaymentInProcess(evalIds);
+  if (!enProceso) return null;
+  try {
+    const result = await wompi.applyTransaction(await wompi.fetchTransaction(enProceso.wompi_transaction_id));
+    if (result) return result.payment.status;
+  } catch (e) {
+    console.warn('Wompi: no se pudo consultar el pago en proceso:', e.message);
+  }
+  return 'pending';
+}
+
+/**
  * Estado de la presentacion de unas evaluaciones. Las condiciones son las
  * mismas que exige la descarga: no se cobra algo que despues no se deja bajar.
  */
 async function presentationState(user, evaluationId, evaluationIds) {
   const scope = await resolveReportEvaluations(user, evaluationId, evaluationIds);
   if (scope.http) return scope;
-  const [purchased, enProceso, unpaidTests, conResultados] = await Promise.all([
-    isPresentationPurchased(scope.evalIds),
-    findPaymentInProcess(scope.evalIds),
+  const yaPagada = await isPresentationPurchased(scope.evalIds);
+  const [enProceso, unpaidTests, conResultados] = await Promise.all([
+    yaPagada ? null : settlePaymentInProcess(scope.evalIds),
     REQUIRE_PAID_EVALUATION ? countUnpaidTests(scope.rows) : 0,
     db('results as r')
       .join('participant_evaluations as pe', 'r.participant_evaluation_id', 'pe.id')
@@ -250,7 +267,8 @@ async function presentationState(user, evaluationId, evaluationIds) {
       .whereIn('r.questionnaire_type', ['intralaboral_a', 'intralaboral_b'])
       .first('r.id'),
   ]);
-  return { ...scope, purchased, enProceso, unpaidTests, hasResults: !!conResultados };
+  const purchased = yaPagada || enProceso === 'approved';
+  return { ...scope, purchased, paymentInProcess: !purchased && enProceso === 'pending', unpaidTests, hasResults: !!conResultados };
 }
 
 router.get('/presentation', async (req, res) => {
@@ -295,7 +313,7 @@ router.get('/presentation', async (req, res) => {
     res.json({
       ...config,
       purchased: state.purchased,
-      paymentInProcess: !state.purchased && !!state.enProceso,
+      paymentInProcess: state.paymentInProcess,
       hasResults: state.hasResults,
       unpaidTests: state.unpaidTests,
       canDownload: state.hasResults && (admin || !config.charged || (state.purchased && state.unpaidTests === 0)),
@@ -332,26 +350,11 @@ router.post('/presentation/checkout', async (req, res) => {
     if (state.purchased) {
       return res.status(409).json({ error: 'ALREADY_PURCHASED', message: 'Esta presentación ya está pagada. Descárgala sin costo.' });
     }
-    // Un PSE sin resolver: antes de dejar pagar otra vez se le pregunta a Wompi
-    // en que quedo. Si sigue pendiente (o no contesta) no se abre otra orden:
-    // aprobarse las dos seria cobrar $90.000 por una presentacion.
-    if (state.enProceso) {
-      let estado = 'pending';
-      try {
-        const result = await wompi.applyTransaction(await wompi.fetchTransaction(state.enProceso.wompi_transaction_id));
-        if (result) estado = result.payment.status;
-      } catch (e) {
-        console.warn('Wompi: no se pudo consultar el pago en proceso:', e.message);
-      }
-      if (estado === 'approved') {
-        return res.status(409).json({ error: 'ALREADY_PURCHASED', message: 'Tu pago anterior ya fue aprobado. Descarga la presentación.' });
-      }
-      if (estado === 'pending') {
-        return res.status(409).json({
-          error: 'PAYMENT_IN_PROCESS',
-          message: 'Ya tienes un pago de esta presentación en proceso. Espera a que Wompi lo confirme para no pagar dos veces.',
-        });
-      }
+    if (state.paymentInProcess) {
+      return res.status(409).json({
+        error: 'PAYMENT_IN_PROCESS',
+        message: 'Ya tienes un pago de esta presentación en proceso. Espera a que Wompi lo confirme para no pagar dos veces.',
+      });
     }
 
     const amountInCents = config.priceCop * 100;
