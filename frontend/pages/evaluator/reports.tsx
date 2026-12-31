@@ -31,11 +31,6 @@ export default function ReportsPage() {
   const [evaluations, setEvaluations] = useState<Evaluation[]>([]);
   const [allParticipants, setAllParticipants] = useState<Participant[]>([]);
   const [loading, setLoading] = useState(true);
-  const [stats, setStats] = useState({
-    totalEvaluations: 0,
-    totalParticipants: 0,
-    completedParticipants: 0
-  });
 
   useEffect(() => {
     fetchData();
@@ -47,9 +42,8 @@ export default function ReportsPage() {
       const apiUrl = API_URL;
 
       // Sin `limit` el backend devuelve solo 10 (su default), asi que esta
-      // pantalla no paginada dejaba fuera las evaluaciones mas antiguas: los
-      // contadores marcaban 10/10/10 y los participantes de las evaluaciones
-      // ocultas no aparecian en el selector del informe individual.
+      // pantalla no paginada dejaba fuera las evaluaciones mas antiguas y
+      // sus participantes no aparecian en el selector del informe individual.
       const evaluationsResponse = await fetch(`${apiUrl}/api/evaluations?limit=500`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
@@ -60,8 +54,6 @@ export default function ReportsPage() {
         setEvaluations(evaluationsArray);
 
         const allParticipantsData: Participant[] = [];
-        let totalParticipants = 0;
-        let completedParticipants = 0;
 
         // Una peticion por evaluacion, en lotes paralelos. En serie eran tantas
         // esperas encadenadas como evaluaciones tuviera el evaluador, y al subir
@@ -85,18 +77,10 @@ export default function ReportsPage() {
           const resultados = await Promise.all(lote.map(pedirParticipantes));
           for (const grupo of resultados) {
             allParticipantsData.push(...grupo);
-            totalParticipants += grupo.length;
-            completedParticipants += grupo.filter((p: Participant) => p.status === 'completed').length;
           }
         }
 
         setAllParticipants(allParticipantsData);
-
-        setStats({
-          totalEvaluations: evaluationsArray.length,
-          totalParticipants,
-          completedParticipants
-        });
       }
     } catch (error) {
       console.error('Error fetching data:', error);
@@ -121,22 +105,8 @@ export default function ReportsPage() {
       <div className="mb-6">
         <h1 className="text-3xl font-bold tracking-tight text-gray-900">Reportes</h1>
         <p className="mt-1 text-gray-500">
-          Informes PDF según la metodología oficial del Ministerio de la Protección Social
+          Elige la evaluación y descarga lo que necesitas.
         </p>
-
-        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
-          <span className="text-gray-500">
-            <strong className="font-semibold text-gray-900">{stats.totalEvaluations}</strong> evaluaciones
-          </span>
-          <span className="h-4 w-px bg-gray-200" />
-          <span className="text-gray-500">
-            <strong className="font-semibold text-gray-900">{stats.totalParticipants}</strong> participantes
-          </span>
-          <span className="h-4 w-px bg-gray-200" />
-          <span className="text-gray-500">
-            <strong className="font-semibold text-gray-900">{stats.completedParticipants}</strong> completados
-          </span>
-        </div>
       </div>
 
       <ReportGenerator

@@ -17,7 +17,7 @@ const NOVEDAD = {
   id: 'presentacion-powerpoint',
   titulo: 'Tu informe, ahora también en PowerPoint',
   texto:
-    'En Reportes puedes descargar la presentación para exponerle los resultados a la empresa: gráficas editables, notas para el orador y plan de intervención. Empieza por la vista previa.',
+    'En Reportes puedes descargar la presentación para exponerle los resultados a la empresa: gráficas editables, notas para el orador y plan de intervención. Mira la portada antes de pagar.',
   video: '/novedades/presentacion-powerpoint.mp4',
   poster: '/novedades/presentacion-powerpoint.jpg',
   href: '/evaluator/reports?presentacion=1',

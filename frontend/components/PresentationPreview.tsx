@@ -1,6 +1,4 @@
-import type { ReactNode } from 'react';
-import { Lock, X } from 'lucide-react';
-import useDialog from '../hooks/useDialog';
+import { Lock } from 'lucide-react';
 
 /** Respuesta de GET /api/payments/presentation. */
 export interface PresentationStatus {
@@ -53,7 +51,7 @@ const RISK_STRIP = ['#029967', '#8fcf9a', '#f2c744', '#e97f2e', '#c8323f'];
 // Copia de la portada de backend/utils/presentation-pptx.js (coverSlide). Todo
 // va en `cqw` (1% del ancho de la diapositiva) para que se vea igual en un
 // celular y en una pantalla grande.
-function CoverSlide({ cover }: { cover: PresentationCover }) {
+export function CoverSlide({ cover }: { cover: PresentationCover }) {
   const cq = (n: number) => `${n}cqw`;
   return (
     <div style={{ containerType: 'inline-size' }} className="w-full">
@@ -95,67 +93,24 @@ function CoverSlide({ cover }: { cover: PresentationCover }) {
   );
 }
 
-/**
- * Vista previa: la portada tal como sale en el archivo y las demás
- * diapositivas difuminadas. `actions` son los botones de pagar o descargar.
- */
-export default function PresentationPreview({ status, actions, onClose }: {
-  status: PresentationStatus;
-  actions: ReactNode;
-  onClose: () => void;
-}) {
-  const dialogRef = useDialog(onClose);
-
+/** Las demás diapositivas, difuminadas (ver SAMPLE_SLIDES). */
+export function SampleSlides() {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4" onClick={onClose}>
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Vista previa de la presentación"
-        className="flex max-h-[95vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
-          <div className="min-w-0">
-            <h3 className="text-base font-semibold text-gray-900">Vista previa de tu presentación</h3>
-            <p className="truncate text-xs text-gray-500">{status.cover.companyName} · {status.cover.evaluationName}</p>
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {SAMPLE_SLIDES.map(([file, title]) => (
+        <figure key={file}>
+          <div className="relative overflow-hidden rounded-lg ring-1 ring-gray-200" style={{ aspectRatio: '16 / 9' }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={`/presentacion-muestra/${file}.jpg`} alt="" className="h-full w-full object-cover" />
+            <span className="absolute inset-0 flex items-center justify-center">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white/90 shadow">
+                <Lock className="h-3.5 w-3.5 text-gray-600" />
+              </span>
+            </span>
           </div>
-          <button onClick={onClose} aria-label="Cerrar" className="rounded-md p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-700">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto bg-slate-50 p-4 sm:p-6">
-          <CoverSlide cover={status.cover} />
-
-          <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {SAMPLE_SLIDES.map(([file, title]) => (
-              <figure key={file}>
-                <div className="relative overflow-hidden rounded-lg ring-1 ring-gray-200" style={{ aspectRatio: '16 / 9' }}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={`/presentacion-muestra/${file}.jpg`} alt="" className="h-full w-full object-cover" />
-                  {status.charged && !status.purchased && (
-                    <span className="absolute inset-0 flex items-center justify-center">
-                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/90 shadow">
-                        <Lock className="h-4 w-4 text-gray-600" />
-                      </span>
-                    </span>
-                  )}
-                </div>
-                <figcaption className="mt-1 text-xs text-gray-600">{title}</figcaption>
-              </figure>
-            ))}
-          </div>
-          <p className="mt-4 text-xs text-gray-500">
-            La portada es la tuya. Las diapositivas difuminadas son una muestra del diseño con datos de ejemplo: en tu
-            archivo salen con los resultados de {status.cover.companyName || 'la empresa'}, y el número de diapositivas
-            depende de tu evaluación.
-          </p>
-        </div>
-
-        <div className="border-t border-gray-200 bg-white px-5 py-4">{actions}</div>
-      </div>
+          <figcaption className="mt-1 text-xs text-gray-600">{title}</figcaption>
+        </figure>
+      ))}
     </div>
   );
 }

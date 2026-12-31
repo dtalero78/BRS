@@ -1090,7 +1090,7 @@ Pedido de una empresa (2026-11-23): "¿se pueden tener las preguntas que más ri
 
 ## PRESENTACIÓN DE POWERPOINT DEL INFORME ORGANIZACIONAL
 
-Los psicólogos **exponen** el informe a la empresa, y hasta ahora armaban las diapositivas a mano copiando cifras del PDF. `POST /api/reports/presentation` entrega un `.pptx` (~28 diapositivas, 16:9) listo para exponer; en `/evaluator/reports` es la opción "Descarga la presentación en PowerPoint de tu informe". **Se cobra aparte: $45.000 por Wompi** (ver más abajo).
+Los psicólogos **exponen** el informe a la empresa, y hasta ahora armaban las diapositivas a mano copiando cifras del PDF. `POST /api/reports/presentation` entrega un `.pptx` (~28 diapositivas, 16:9) listo para exponer; en `/evaluator/reports` es la sección "Descarga la presentación en PowerPoint de tu informe". **Se cobra aparte: $45.000 por Wompi** (ver más abajo).
 
 **No reemplaza al PDF: lo resume.** El PDF es el documento técnico (metodología, definiciones, narrativa por dimensión); la presentación lleva pocas cifras por diapositiva, gráficas grandes y, en las **notas del orador**, lo que conviene decir (ahí va la narrativa que el PDF imprime en el cuerpo).
 
@@ -1125,11 +1125,14 @@ Lo único derivado es `buildHeadline()` (sumas y porcentajes sobre conteos que e
 - Super-admin descarga sin pagar.
 - **Licenciatarios** (`BRAND_REQUIRE_PAID_EVALUATION=false`): la opción **no aparece** salvo `BRAND_PRESENTATION=true`, y ahí es sin costo.
 
+### Flujo de `/evaluator/reports`
+Paso 1, la evaluación (con "Combinar con otras" plegado); paso 2, tres secciones que se abren **en su sitio** (informe organizacional, presentación, informe individual), cada una con sus opciones y **su propio botón**. La vista previa y el pago de la presentación van dentro de su sección, no en un modal: antes el producto se elegía arriba, el botón cambiaba abajo y la vista previa tapaba todo, y nadie sabía qué estaba descargando. Tocar una sección sin evaluación elegida la recuerda, lleva al selector y se abre sola al elegir.
+
 ### Vista previa antes de pagar
 `GET /api/payments/presentation?evaluationId=&evaluationIds=12,15` devuelve el estado y **solo la portada** (`coverContent()`, la misma que usa el archivo). Las demás diapositivas son imágenes **ya borrosas** de una presentación de ejemplo con datos ficticios (`frontend/public/presentacion-muestra/`), no las de la empresa con un filtro CSS: ese desenfoque se quita desde el navegador y regalaría los resultados. La pantalla lo aclara. `CoverSlide` en `PresentationPreview.tsx` copia a mano el diseño de `coverSlide()`: al cambiar uno hay que cambiar el otro.
 
 ### Modal de novedad con video
-`frontend/components/NovedadModal.tsx`, en el menú del evaluador: sale sola una vez por persona al entrar (localStorage `brs_novedades_vistas_<userId>`), se cierra con la X, Escape, "Ahora no" o tocando afuera. No le sale a quien no tiene evaluaciones ni donde la presentación está apagada. Se vuelve a ver desde "Ver cómo funciona" en Reportes. Para otra novedad: video nuevo en `public/novedades/` y un `id` **nuevo**. El video es la pantalla real grabada en local con datos inventados; si cambia la pantalla, se regraba con el mismo nombre.
+`frontend/components/NovedadModal.tsx`, en el menú del evaluador: sale sola una vez por persona al entrar (localStorage `brs_novedades_vistas_<userId>`), se cierra con la X, Escape, "Ahora no" o tocando afuera. No le sale a quien no tiene evaluaciones ni donde la presentación está apagada. Se vuelve a ver desde "Ver video corto" en Reportes. Para otra novedad: video nuevo en `public/novedades/` y un `id` **nuevo**. El video es la pantalla real grabada en local con datos inventados; si cambia la pantalla, se regraba con el mismo nombre.
 
 ### Gotchas de pptxgenjs
 - **Versión 3.12, no 4.x.** La 4 carga `node:fs` con `import()` dinámico y revienta dentro de Jest ("A dynamic import callback was invoked without --experimental-vm-modules").
@@ -1149,7 +1152,7 @@ Lo único derivado es `buildHeadline()` (sumas y porcentajes sobre conteos que e
 - `backend/utils/report-access.js` — permisos, pruebas sin pagar y compra (compartido con el informe y el checkout)
 - `backend/routes/payments.js` — `GET /presentation`, `POST /presentation/checkout`
 - `frontend/components/PresentationPreview.tsx`, `NovedadModal.tsx`
-- `frontend/components/ReportGenerator.tsx` — opción de la presentación: vista previa, pago y descarga
+- `frontend/components/ReportGenerator.tsx` — las tres secciones de Reportes; en la de la presentación, vista previa, pago y descarga
 
 ## SISTEMA DE UI - FLOWLAYOUT
 
