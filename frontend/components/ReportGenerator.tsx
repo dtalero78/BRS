@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Download, FileText, User, Users, Check, Eye, Search, AlertCircle } from 'lucide-react';
+import { Download, FileText, User, Users, Check, Eye, Search, AlertCircle, Presentation } from 'lucide-react';
 import { API_URL } from '../config/api';
 import OrganizationalReportModal from './OrganizationalReportModal';
 
@@ -54,6 +54,19 @@ const REPORT_TYPES = {
       'Distribución de niveles de riesgo por forma A/B',
       'Detalle por dominio y dimensión con análisis',
       'Plan de intervención y recomendaciones prioritarias',
+    ],
+  },
+  // Diapositivas para EXPONER el informe organizacional a la empresa. Sale de
+  // los mismos cálculos que el PDF (POST /api/reports/presentation).
+  presentation: {
+    icon: Presentation,
+    title: 'Presentación',
+    tagline: 'PowerPoint para exponer',
+    includes: [
+      'Diapositivas listas para exponer los resultados a la empresa',
+      'Gráficas editables en PowerPoint, con los mismos datos del informe',
+      'Notas del orador con lo que conviene decir en cada diapositiva',
+      'Prioridades, plan de intervención y recomendaciones',
     ],
   },
 } as const;
@@ -126,7 +139,50 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
   );
 
   const canGenerate =
-    !!selectedEvaluation && (reportType === 'organizational' || !!selectedParticipant);
+    !!selectedEvaluation && (reportType !== 'individual' || !!selectedParticipant);
+
+  // Presentación de PowerPoint del informe organizacional. Usa los textos
+  // guardados de la evaluación (los que se editan en "Revisar y generar informe").
+  const downloadPresentation = async () => {
+    setIsGenerating(true);
+    try {
+      const token = localStorage.getItem('token');
+      const response = await fetch(`${API_URL}/api/reports/presentation`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          evaluationId: selectedEvaluation,
+          ...(extraEvaluationIds.length > 0 ? { evaluationIds: [selectedEvaluation, ...extraEvaluationIds] } : {}),
+        })
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({} as any));
+        // payment_required y NO_RESULTS traen un mensaje pensado para el evaluador.
+        throw new Error(errorData.message || errorData.error || 'Error al generar la presentación');
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.style.display = 'none';
+      a.href = url;
+      const safeName = (currentEvaluation?.companyName || currentEvaluation?.name || 'Evaluacion').replace(/\s+/g, '_');
+      a.download = `Presentacion_BRS_${safeName}_${new Date().toISOString().split('T')[0]}.pptx`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (error) {
+      console.error('Error generating presentation:', error);
+      alert(error instanceof Error ? error.message : 'Error al generar la presentación');
+    } finally {
+      setIsGenerating(false);
+    }
+  };
 
   const handleGenerateReport = async () => {
     if (!selectedEvaluation) return;
@@ -135,6 +191,11 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
     // descargar directamente.
     if (reportType === 'organizational') {
       setShowOrgModal(true);
+      return;
+    }
+
+    if (reportType === 'presentation') {
+      await downloadPresentation();
       return;
     }
 
@@ -200,8 +261,8 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
       <div className="space-y-8">
         {/* Paso 1 — Tipo de informe */}
         <Step number={1} title="¿Qué informe necesitas?">
-          <div className="grid gap-3 sm:grid-cols-2">
-            {(['organizational', 'individual'] as ReportType[]).map((type) => {
+          <div className="grid gap-3 sm:grid-cols-3">
+            {(['organizational', 'individual', 'presentation'] as ReportType[]).map((type) => {
               const cfg = REPORT_TYPES[type];
               const Icon = cfg.icon;
               const active = reportType === type;
@@ -236,7 +297,9 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
 
           {/* Qué incluye el tipo seleccionado */}
           <div className="mt-3 rounded-xl bg-slate-50 px-4 py-3">
-            <p className="text-xs font-medium uppercase tracking-wide text-gray-400">El informe incluye</p>
+            <p className="text-xs font-medium uppercase tracking-wide text-gray-400">
+              {reportType === 'presentation' ? 'La presentación incluye' : 'El informe incluye'}
+            </p>
             <ul className="mt-2 grid gap-1.5 sm:grid-cols-2">
               {REPORT_TYPES[reportType].includes.map((item) => (
                 <li key={item} className="flex items-start gap-2 text-sm text-gray-600">
@@ -262,7 +325,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
               </option>
             ))}
           </select>
-          {reportType === 'organizational' && selectedEvaluation && (() => {
+          {reportType !== 'individual' && selectedEvaluation && (() => {
             const principal = evaluations.find((ev) => String(ev.id) === String(selectedEvaluation));
             const hermanas = principal?.companyId == null ? [] : evaluations.filter((ev) =>
               String(ev.id) !== String(selectedEvaluation) && String(ev.companyId) === String(principal.companyId));
@@ -275,7 +338,9 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
                   Combinar con otras evaluaciones de {principal?.companyName || 'la misma empresa'} (opcional)
                 </p>
                 <p className="mb-2 text-xs text-gray-500">
-                  Sale un solo informe con todas las personas, y cada evaluación (por ejemplo, cada centro de costo) en su propia sección.
+                  {reportType === 'presentation'
+                    ? 'Sale una sola presentación con todas las personas, y una diapositiva que compara las evaluaciones (por ejemplo, cada centro de costo).'
+                    : 'Sale un solo informe con todas las personas, y cada evaluación (por ejemplo, cada centro de costo) en su propia sección.'}
                 </p>
                 <div className="max-h-48 space-y-1 overflow-y-auto">
                   {hermanas.map((ev) => (
@@ -365,7 +430,8 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
           </Step>
         )}
 
-        {/* Paso 4 — Opciones */}
+        {/* Paso 4 — Opciones (la presentación no tiene opciones) */}
+        {reportType !== 'presentation' && (
         <Step number={reportType === 'individual' ? 4 : 3} title="¿Qué quieres incluir?">
           <div className="flex flex-wrap gap-2">
             <button
@@ -416,6 +482,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
             )}
           </div>
         </Step>
+        )}
 
         {/* Resumen + CTA */}
         <div className="border-t border-gray-100 pt-6">
@@ -444,7 +511,12 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
             {isGenerating ? (
               <>
                 <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-white"></div>
-                Generando informe…
+                {reportType === 'presentation' ? 'Generando presentación…' : 'Generando informe…'}
+              </>
+            ) : reportType === 'presentation' ? (
+              <>
+                <Download className="h-4 w-4" />
+                Descargar presentación (PowerPoint)
               </>
             ) : reportType === 'organizational' ? (
               <>
@@ -462,7 +534,9 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
           <p className="mt-3 text-center text-xs text-gray-400">
             {reportType === 'organizational'
               ? 'Se abrirá una vista previa donde podrás revisar y editar los textos antes de imprimir.'
-              : 'El PDF se descarga automáticamente. Puede tardar unos segundos.'}
+              : reportType === 'presentation'
+                ? 'Se descarga un archivo .pptx que puedes abrir y editar en PowerPoint, Keynote o Google Slides. Usa las recomendaciones que hayas guardado en el informe organizacional.'
+                : 'El PDF se descarga automáticamente. Puede tardar unos segundos.'}
           </p>
         </div>
       </div>

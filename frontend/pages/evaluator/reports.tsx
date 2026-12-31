@@ -121,7 +121,7 @@ export default function ReportsPage() {
       <div className="mb-6">
         <h1 className="text-3xl font-bold tracking-tight text-gray-900">Reportes</h1>
         <p className="mt-1 text-gray-500">
-          Informes PDF según la metodología oficial del Ministerio de la Protección Social
+          Informes PDF y presentación de PowerPoint según la metodología oficial del Ministerio de la Protección Social
         </p>
 
         <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">

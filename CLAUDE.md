@@ -92,6 +92,7 @@ BRS/
 │       ├── baremos-completos.js      # Baremos Tablas 29-34 del Ministerio
 │       ├── excel-import-detector.js  # Detector header-aware + parser de respuestas Excel
 │       ├── pdf-charts.js             # Gráficas PDF: pie, bar, grouped bar, tablas
+│       ├── presentation-pptx.js      # Presentación de PowerPoint del informe organizacional (pptxgenjs)
 │       ├── report-templates.js       # Textos estáticos, mapeos dimensiones, intervenciones
 │       └── report-data-aggregator.js # Agregación demográfica y resultados por forma A/B
 ├── frontend/
@@ -250,6 +251,7 @@ Dimensiones con sufijo `_total` son totales de dominio.
 ### Reportes (`/api/reports`)
 - `POST /individual` - PDF individual (`{participantEvaluationId}`)
 - `POST /organizational` - PDF organizacional (`{evaluationId}`)
+- `POST /presentation` - Presentación de PowerPoint del informe organizacional (`{evaluationId, evaluationIds?, texts?}`); `400 NO_RESULTS` si no hay resultados
 
 ### Acceso Participante (`/api/participant-access`)
 - `POST /lookup` - **Puerta general**: `{documentNumber}` → lista de tokens de esa persona. Público, con límite de intentos fallidos.
@@ -1085,6 +1087,48 @@ Pedido de una empresa (2026-11-23): "¿se pueden tener las preguntas que más ri
 - **Nada de "●" en PDFKit**: la Helvetica estándar no lo tiene, salía "%Ï" y descuadraba el texto (leyenda de niveles del informe individual). Los puntos de color se dibujan con `doc.circle`.
 - **Párrafo de estrés**: lleva la distribución completa y por qué el grupo queda en ese nivel. "Nivel medio" sale de ≥20% en alto/muy alto (o del nivel predominante), no del % en riesgo medio — la gráfica mostraba 8% en "medio" y el texto decía "riesgo medio" sin más.
 
+## PRESENTACIÓN DE POWERPOINT DEL INFORME ORGANIZACIONAL
+
+Los psicólogos **exponen** el informe a la empresa, y hasta ahora armaban las diapositivas a mano copiando cifras del PDF. `POST /api/reports/presentation` entrega un `.pptx` (~28 diapositivas, 16:9) listo para exponer; en la UI es la tercera opción de `/evaluator/reports` ("Presentación").
+
+**No reemplaza al PDF: lo resume.** El PDF es el documento técnico (metodología, definiciones, narrativa por dimensión); la presentación lleva pocas cifras por diapositiva, gráficas grandes y, en las **notas del orador**, lo que conviene decir (ahí va la narrativa que el PDF imprime en el cuerpo).
+
+### Invariante: la presentación no calcula nada
+`loadOrganizationalData(req)` en `reports.js` es la **única** carga de datos de los dos entregables: permisos, misma empresa, candado de pago, resultados, fichas, textos editables. El PDF y el PowerPoint reciben el mismo `payload`. Antes ese código vivía dentro de la ruta `/organizational`; se extrajo para que no existan dos copias que se desalineen — una segunda copia sería una puerta de atrás del cobro y un informe con cifras distintas a las de su propia presentación.
+
+Lo único derivado es `buildHeadline()` (sumas y porcentajes sobre conteos que el agregador ya entregó) y usa los mismos cortes que el PDF:
+- **Prioridad de intervención**: 20% o más en riesgo alto o muy alto, hasta 8 (igual que el resumen ejecutivo).
+- **Factores protectores**: 60% o más sin riesgo o en riesgo bajo (criterio de `generateGroupDimensionsSummary`) y por debajo del corte de prioridad, para que una dimensión nunca salga a la vez como prioridad y como fortaleza.
+- El "cada 12 meses" de las recomendaciones se reemplaza por la periodicidad legal, igual que en el PDF.
+
+### Decisiones
+- **Gráficas nativas de PowerPoint, no imágenes.** El psicólogo las edita (colores, textos, quitar una serie) antes de exponer. Por eso se usa `pptxgenjs` y no una captura del PDF.
+- **Barras apiladas al 100% con el n en la etiqueta.** Se grafican porcentajes para poder comparar filas con distinto número de personas (Forma A vs Forma B, centros de costo); el `n=` de cada fila evita leer un 50% de 2 personas como si fuera de 200.
+- **Máximo 10 barras por diapositiva**: las 19 dimensiones de la Forma A en una sola quedan ilegibles proyectadas; se parten en dos.
+- **Plan de intervención ordenado por datos**: los seis bloques de `INTERVENTION_PLAN` salen de mayor a menor proporción en riesgo alto (el empate conserva el orden del informe).
+- **SOFI-SM, Brief COPE y la comparación por evaluación** (consolidados) solo generan diapositiva si hay datos. El consolidado respeta el mínimo de 5 personas por grupo que ya aplica el PDF.
+- **Resultados del primer motor** (sin la fila `puntaje_total_intralaboral`): se omite la diapositiva del resultado general intralaboral en vez de dejarla en blanco; dominios y dimensiones sí salen.
+- **Las notas del orador dependen de los datos**: `dimensionNotes()` no llama "protectora" a una dimensión con 20% o más en riesgo alto.
+- **No lleva resultados por sede/área ni resúmenes individuales**: es material para proyectar ante la empresa.
+- Usa los **textos guardados** del informe organizacional (objetivo, recomendaciones, ciudad). Lo que el evaluador tenga a medio editar en el modal del PDF sin guardar no llega; el endpoint sí acepta `texts` en el cuerpo, igual que `/organizational`.
+- Todo el texto va marcado `lang: es-CO`: sin eso PowerPoint lo revisa como inglés y subraya en rojo cada palabra al editar.
+
+### Gotchas de pptxgenjs
+- **Versión 3.12, no 4.x.** La 4 carga `node:fs` con `import()` dinámico y revienta dentro de Jest ("A dynamic import callback was invoked without --experimental-vm-modules").
+- Los **márgenes de celda de tabla van en pulgadas**; un `8` pensado como puntos son 8 pulgadas y la tabla ocupa toda la diapositiva.
+- Los colores van **sin `#`**.
+- **No quita caracteres de control.** Uno solo en el nombre de la empresa (pegado desde Word) deja un `.pptx` con XML inválido que PowerPoint no abre, y el servidor responde 200 igual. `cleanDeep()` limpia los textos escritos por personas antes de armar nada.
+- `write({ outputType: 'nodebuffer' })` **ignora `compression`**; la ruta usa `stream({ compression: true })` (el archivo pesa ~5 veces menos: cada gráfica embebe su hoja de datos).
+- El **logo** del evaluador (`users.logo_image`, data URL) se mide a mano (`imageSize()`) para encajarlo sin deformar; si no es PNG/JPEG legible, la portada sale sin logo en vez de fallar.
+
+> La vista previa durante el desarrollo se hizo con LibreOffice (`soffice --headless --convert-to pdf`). Si se cambia una diapositiva, abrirla también en PowerPoint real: el ajuste automático de texto (`fit: 'shrink'`) no se comporta idéntico.
+
+### Archivos
+- `backend/utils/presentation-pptx.js` — `buildOrganizationalPresentation(payload)`, `buildHeadline()`, `rankInterventionPlan()`
+- `backend/routes/reports.js` — `loadOrganizationalData()` + `POST /presentation`
+- `backend/tests/presentation-pptx.test.js`
+- `frontend/components/ReportGenerator.tsx` — opción "Presentación" y descarga
+
 ## SISTEMA DE UI - FLOWLAYOUT
 
 ### Arquitectura de Layouts
@@ -1195,6 +1239,7 @@ git push origin main
 - knex + pg (PostgreSQL con SSL)
 - bcrypt, jsonwebtoken (auth)
 - pdfkit (reportes PDF, requiere `bufferPages: true`)
+- pptxgenjs 3.12 (presentación de PowerPoint del informe organizacional)
 - express-rate-limit
 
 ### Frontend
@@ -1243,6 +1288,7 @@ git push origin main
 - [x] Visualización de resultados por dimensión y dominio
 - [x] Dashboard de resultados individuales y organizacionales
 - [x] Generación de reportes PDF individuales y organizacionales
+- [x] **Presentación de PowerPoint del informe organizacional** — `.pptx` con gráficas editables y notas del orador, generado con los mismos cálculos del PDF
 - [x] Desplegado en producción (DigitalOcean App Platform)
 - [x] Corrección mapeo ítems-dimensiones según Tabla 23 oficial (Forma A, B, Extralaboral)
 - [x] Implementación de ítems invertidos (Tablas 21, 22, 11)

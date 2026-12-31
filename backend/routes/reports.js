@@ -11,6 +11,7 @@ const ui = require('../utils/pdf-theme');
 const { drawBarList, drawDonutChart, drawGauge, drawLevelCards, drawTable, drawColorCodedRiskTable, drawRiskPrioritizationMatrix, drawHeatTable, drawStackedRiskBars, levelTone, levelColor, RISK_ORDER, RISK_LABELS, SOFI_ORDER, SOFI_COLORS, SOFI_LABELS, COPING_ORDER, COPING_COLORS } = require('../utils/pdf-charts');
 const { aggregateDemographics, aggregateExtendedDemographics, aggregateResultsByForm, summarizeSofi, getAtRiskDimensions, aggregateStressTypology, buildRiskPrioritizationMatrix, aggregateResultsByArea, aggregateResultsByCargo, buildDemandasPorCargo, resolveFicha, sumCounts } = require('../utils/report-data-aggregator');
 const templates = require('../utils/report-templates');
+const { buildOrganizationalPresentation } = require('../utils/presentation-pptx');
 const { BRAND_NAME } = require('../config/brand');
 
 // ============================================================
@@ -166,283 +167,285 @@ router.post('/individual', auth, async (req, res) => {
 // ============================================================
 // ORGANIZATIONAL REPORT - PDF for an entire evaluation
 // ============================================================
-router.post('/organizational', auth, async (req, res) => {
-  try {
-    const { evaluationId, includeIndividualSummaries, texts: inlineTexts } = req.body;
+/**
+ * Carga y agrega todo lo que necesita un entregable organizacional (el informe
+ * PDF y la presentación de PowerPoint): permisos, candado de pago, resultados,
+ * fichas y textos editables. Los dos entregables salen de aquí para que nunca
+ * muestren cifras distintas ni se pueda saltar el cobro por uno de ellos.
+ * Devuelve `{ http: { status, body } }` cuando hay que responder un error.
+ */
+async function loadOrganizationalData(req, { withIndividualSummaries = true } = {}) {
+  const { evaluationId, texts: inlineTexts } = req.body;
+  // La presentación no lleva resúmenes por persona: no se consultan.
+  const includeIndividualSummaries = withIndividualSummaries && !!req.body.includeIndividualSummaries;
 
-    if (!evaluationId) {
-      return res.status(400).json({ error: 'evaluationId es requerido' });
-    }
+  if (!evaluationId) {
+    return { http: { status: 400, body: { error: 'evaluationId es requerido' } } };
+  }
 
-    // Informe global de varias evaluaciones de la MISMA empresa (Petroworks,
-    // dic-2026: una evaluación por centro de costo). `evaluationId` sigue
-    // siendo la principal (portada, textos editados); `evaluationIds` suma
-    // las demás. Cada una sale además en su propia sección.
-    const extraIds = Array.isArray(req.body.evaluationIds) ? req.body.evaluationIds : [];
-    // Tope antes de recorrer la lista; solo ids escalares (no arreglos anidados).
-    if (extraIds.length > 60 || [evaluationId, ...extraIds].some(v => typeof v !== 'string' && typeof v !== 'number')) {
-      return res.status(400).json({ error: 'evaluationIds inválido' });
-    }
-    const evalIds = [...new Set([evaluationId, ...extraIds].map(v => String(v)))];
-    if (evalIds.some(v => !/^\d{1,9}$/.test(v)) || evalIds.length > 60) {
-      return res.status(400).json({ error: 'evaluationIds inválido' });
-    }
-    const esConsolidado = evalIds.length > 1;
+  // Informe global de varias evaluaciones de la MISMA empresa (Petroworks,
+  // dic-2026: una evaluación por centro de costo). `evaluationId` sigue
+  // siendo la principal (portada, textos editados); `evaluationIds` suma
+  // las demás. Cada una sale además en su propia sección.
+  const extraIds = Array.isArray(req.body.evaluationIds) ? req.body.evaluationIds : [];
+  // Tope antes de recorrer la lista; solo ids escalares (no arreglos anidados).
+  if (extraIds.length > 60 || [evaluationId, ...extraIds].some(v => typeof v !== 'string' && typeof v !== 'number')) {
+    return { http: { status: 400, body: { error: 'evaluationIds inválido' } } };
+  }
+  const evalIds = [...new Set([evaluationId, ...extraIds].map(v => String(v)))];
+  if (evalIds.some(v => !/^\d{1,9}$/.test(v)) || evalIds.length > 60) {
+    return { http: { status: 400, body: { error: 'evaluationIds inválido' } } };
+  }
+  const esConsolidado = evalIds.length > 1;
 
-    // Get evaluation + company data
-    const evaluationQuery = db('evaluations as e')
+  // Get evaluation + company data
+  const evaluationQuery = db('evaluations as e')
+    .join('companies as c', 'e.company_id', 'c.id')
+    .whereIn('e.id', evalIds)
+    .select(
+      'e.id', 'e.name', 'e.description', 'e.start_date', 'e.end_date', 'e.status', 'e.paid',
+      'e.include_coping',
+      'e.include_sofi',
+      'e.report_text_overrides',
+      'e.company_id',
+      'c.name as company_name', 'c.nit as company_nit'
+    );
+
+  if (!isSuperAdmin(req.user)) {
+    evaluationQuery.whereIn('e.company_id', await getOwnedCompanyIds(req.user.userId));
+  }
+
+  const evaluacionesRows = await evaluationQuery;
+  // Todas deben existir, ser del usuario y de la misma empresa: un informe
+  // organizacional mezclando empresas no tiene sentido y filtraría datos.
+  if (evaluacionesRows.length !== evalIds.length
+    || new Set(evaluacionesRows.map(e => e.company_id)).size > 1) {
+    return { http: { status: 404, body: { error: 'Evaluación no encontrada' } } };
+  }
+  const principal = evaluacionesRows.find(e => String(e.id) === String(evaluationId));
+  const evaluation = principal && esConsolidado
+    ? {
+        ...principal,
+        name: `Informe consolidado (${evalIds.length} evaluaciones)`,
+        paid: evaluacionesRows.every(e => e.paid),
+        start_date: evaluacionesRows.map(e => e.start_date).filter(Boolean).sort((a, b) => new Date(a) - new Date(b))[0] || principal.start_date,
+        end_date: evaluacionesRows.map(e => e.end_date).filter(Boolean).sort((a, b) => new Date(a) - new Date(b)).slice(-1)[0] || principal.end_date,
+      }
+    : principal;
+  const evalById = Object.fromEntries(evaluacionesRows.map(e => [String(e.id), e]));
+
+  // El informe organizacional agrega TODAS las pruebas con resultados, asi
+  // que se libera cuando ninguna de esas sigue sin pagar (o el admin libero
+  // la evaluacion completa). Las pruebas sin resultados no cuentan: no
+  // aportan nada al informe y no tiene sentido cobrarlas para verlo.
+  if (REQUIRE_PAID_EVALUATION && evaluation && !evaluation.paid && !isSuperAdmin(req.user)) {
+    const unpaidRow = await db('participant_evaluations as pe')
+      // Solo las evaluaciones que el admin no liberó completas.
+      .whereIn('pe.evaluation_id', evaluacionesRows.filter(e => !e.paid).map(e => e.id))
+      .whereNull('pe.paid_at')
+      .whereExists(db('results as r').whereRaw('r.participant_evaluation_id = pe.id'))
+      .count('* as c')
+      .first();
+    const unpaid = parseInt(unpaidRow.c) || 0;
+    if (unpaid > 0) {
+      return { http: { status: 403, body: {
+        error: 'payment_required',
+        unpaidCount: unpaid,
+        message: `Esta evaluación tiene ${unpaid} prueba(s) con resultados pendientes de pago. Págalas en el menú "Pagos" para descargar el informe.`
+      } } };
+    }
+  }
+
+  if (!evaluation) {
+    return { http: { status: 404, body: { error: 'Evaluación no encontrada' } } };
+  }
+
+  // Get all results for all participants in this evaluation.
+  // El Brief COPE queda fuera si la evaluación no lo aplica: sin sus filas,
+  // el agregador no cuenta nada y la sección del informe no se dibuja.
+  // Por evaluación: en un consolidado cada una conserva su propia bandera.
+  const incluyeCopingDe = (id) => evalById[String(id)].include_coping !== false;
+  // SOFI-SM: solo si la evaluación lo aplica (default false, al revés que el COPE).
+  const incluyeSofiDe = (id) => evalById[String(id)].include_sofi === true;
+  const allResults = (await db('results')
+    .join('participant_evaluations as pe', 'results.participant_evaluation_id', 'pe.id')
+    .join('participants as p', 'pe.participant_id', 'p.id')
+    .whereIn('pe.evaluation_id', evalIds)
+    .select('results.*', 'pe.evaluation_id', 'p.demographic_data', 'p.email'))
+    .filter(row => incluyeCopingDe(row.evaluation_id) || row.questionnaire_type !== 'coping')
+    .filter(row => incluyeSofiDe(row.evaluation_id) || row.questionnaire_type !== 'sofi');
+
+  // Fetch per-participant data only if individual summaries are requested
+  let participantSummaries = [];
+  if (includeIndividualSummaries) {
+    const completedPEs = await db('participant_evaluations as pe')
+      .join('participants as p', 'pe.participant_id', 'p.id')
+      .join('evaluations as e', 'pe.evaluation_id', 'e.id')
       .join('companies as c', 'e.company_id', 'c.id')
-      .whereIn('e.id', evalIds)
+      .whereIn('pe.evaluation_id', evalIds)
+      .where('pe.status', 'completed')
       .select(
-        'e.id', 'e.name', 'e.description', 'e.start_date', 'e.end_date', 'e.status', 'e.paid',
-        'e.include_coping',
-        'e.include_sofi',
-        'e.report_text_overrides',
-        'e.company_id',
+        'pe.id as pe_id', 'pe.completed_at', 'pe.status', 'pe.evaluation_id',
+        'p.email', 'p.demographic_data',
+        'e.name as evaluation_name',
         'c.name as company_name', 'c.nit as company_nit'
       );
 
-    if (!isSuperAdmin(req.user)) {
-      evaluationQuery.whereIn('e.company_id', await getOwnedCompanyIds(req.user.userId));
-    }
-
-    const evaluacionesRows = await evaluationQuery;
-    // Todas deben existir, ser del usuario y de la misma empresa: un informe
-    // organizacional mezclando empresas no tiene sentido y filtraría datos.
-    if (evaluacionesRows.length !== evalIds.length
-      || new Set(evaluacionesRows.map(e => e.company_id)).size > 1) {
-      return res.status(404).json({ error: 'Evaluación no encontrada' });
-    }
-    const principal = evaluacionesRows.find(e => String(e.id) === String(evaluationId));
-    const evaluation = principal && esConsolidado
-      ? {
-          ...principal,
-          name: `Informe consolidado (${evalIds.length} evaluaciones)`,
-          paid: evaluacionesRows.every(e => e.paid),
-          start_date: evaluacionesRows.map(e => e.start_date).filter(Boolean).sort((a, b) => new Date(a) - new Date(b))[0] || principal.start_date,
-          end_date: evaluacionesRows.map(e => e.end_date).filter(Boolean).sort((a, b) => new Date(a) - new Date(b)).slice(-1)[0] || principal.end_date,
-        }
-      : principal;
-    const evalById = Object.fromEntries(evaluacionesRows.map(e => [String(e.id), e]));
-
-    // El informe organizacional agrega TODAS las pruebas con resultados, asi
-    // que se libera cuando ninguna de esas sigue sin pagar (o el admin libero
-    // la evaluacion completa). Las pruebas sin resultados no cuentan: no
-    // aportan nada al informe y no tiene sentido cobrarlas para verlo.
-    if (REQUIRE_PAID_EVALUATION && evaluation && !evaluation.paid && !isSuperAdmin(req.user)) {
-      const unpaidRow = await db('participant_evaluations as pe')
-        // Solo las evaluaciones que el admin no liberó completas.
-        .whereIn('pe.evaluation_id', evaluacionesRows.filter(e => !e.paid).map(e => e.id))
-        .whereNull('pe.paid_at')
-        .whereExists(db('results as r').whereRaw('r.participant_evaluation_id = pe.id'))
-        .count('* as c')
+    for (const pe of completedPEs) {
+      const resultRows = (await db('results')
+        .where('participant_evaluation_id', pe.pe_id)
+        .select('*'))
+        .filter(row => incluyeCopingDe(pe.evaluation_id) || row.questionnaire_type !== 'coping')
+        .filter(row => incluyeSofiDe(pe.evaluation_id) || row.questionnaire_type !== 'sofi');
+      if (resultRows.length === 0) continue;
+      const resultsByType = {};
+      resultRows.forEach(row => {
+        resultsByType[row.questionnaire_type] = typeof row.results === 'string' ? JSON.parse(row.results) : (row.results || []);
+      });
+      const fichaRow = await db('responses')
+        .where('participant_evaluation_id', pe.pe_id)
+        .where('questionnaire_type', 'ficha_datos')
+        .select('responses')
         .first();
-      const unpaid = parseInt(unpaidRow.c) || 0;
-      if (unpaid > 0) {
-        return res.status(403).json({
-          error: 'payment_required',
-          unpaidCount: unpaid,
-          message: `Esta evaluación tiene ${unpaid} prueba(s) con resultados pendientes de pago. Págalas en el menú "Pagos" para descargar el informe.`
-        });
-      }
+      const ficha = fichaRow ? resolveFicha(fichaRow.responses) : null;
+      const demo = typeof pe.demographic_data === 'string' ? JSON.parse(pe.demographic_data) : (pe.demographic_data || {});
+      participantSummaries.push({ participant: pe, demo, resultsByType, ficha });
     }
+  }
 
-    if (!evaluation) {
-      return res.status(404).json({ error: 'Evaluación no encontrada' });
-    }
+  const totalParticipants = await db('participant_evaluations')
+    .whereIn('evaluation_id', evalIds)
+    .count('id as count')
+    .first();
 
-    // Get all results for all participants in this evaluation.
-    // El Brief COPE queda fuera si la evaluación no lo aplica: sin sus filas,
-    // el agregador no cuenta nada y la sección del informe no se dibuja.
-    // Por evaluación: en un consolidado cada una conserva su propia bandera.
-    const incluyeCopingDe = (id) => evalById[String(id)].include_coping !== false;
-    // SOFI-SM: solo si la evaluación lo aplica (default false, al revés que el COPE).
-    const incluyeSofiDe = (id) => evalById[String(id)].include_sofi === true;
-    const allResults = (await db('results')
-      .join('participant_evaluations as pe', 'results.participant_evaluation_id', 'pe.id')
-      .join('participants as p', 'pe.participant_id', 'p.id')
-      .whereIn('pe.evaluation_id', evalIds)
-      .select('results.*', 'pe.evaluation_id', 'p.demographic_data', 'p.email'))
-      .filter(row => incluyeCopingDe(row.evaluation_id) || row.questionnaire_type !== 'coping')
-      .filter(row => incluyeSofiDe(row.evaluation_id) || row.questionnaire_type !== 'sofi');
+  const completedParticipants = await db('participant_evaluations')
+    .whereIn('evaluation_id', evalIds)
+    .where('status', 'completed')
+    .count('id as count')
+    .first();
 
-    // Fetch per-participant data only if individual summaries are requested
-    let participantSummaries = [];
-    if (includeIndividualSummaries) {
-      const completedPEs = await db('participant_evaluations as pe')
-        .join('participants as p', 'pe.participant_id', 'p.id')
-        .join('evaluations as e', 'pe.evaluation_id', 'e.id')
-        .join('companies as c', 'e.company_id', 'c.id')
-        .whereIn('pe.evaluation_id', evalIds)
-        .where('pe.status', 'completed')
-        .select(
-          'pe.id as pe_id', 'pe.completed_at', 'pe.status', 'pe.evaluation_id',
-          'p.email', 'p.demographic_data',
-          'e.name as evaluation_name',
-          'c.name as company_name', 'c.nit as company_nit'
-        );
+  // La ficha y el estrés solo cuentan para quienes tienen resultados: es la
+  // misma población que el resto del informe (aggResults.population.total).
+  // Sin este filtro, quien llenó la ficha pero no terminó la batería inflaba
+  // las gráficas sociodemográficas (Manuela Beltrán: 331 evaluados, género
+  // sumaba 340).
+  const evaluatedPeIds = new Set(allResults.map(r => r.participant_evaluation_id));
 
-      for (const pe of completedPEs) {
-        const resultRows = (await db('results')
-          .where('participant_evaluation_id', pe.pe_id)
-          .select('*'))
-          .filter(row => incluyeCopingDe(pe.evaluation_id) || row.questionnaire_type !== 'coping')
-          .filter(row => incluyeSofiDe(pe.evaluation_id) || row.questionnaire_type !== 'sofi');
-        if (resultRows.length === 0) continue;
-        const resultsByType = {};
-        resultRows.forEach(row => {
-          resultsByType[row.questionnaire_type] = typeof row.results === 'string' ? JSON.parse(row.results) : (row.results || []);
-        });
-        const fichaRow = await db('responses')
-          .where('participant_evaluation_id', pe.pe_id)
-          .where('questionnaire_type', 'ficha_datos')
-          .select('responses')
-          .first();
-        const ficha = fichaRow ? resolveFicha(fichaRow.responses) : null;
-        const demo = typeof pe.demographic_data === 'string' ? JSON.parse(pe.demographic_data) : (pe.demographic_data || {});
-        participantSummaries.push({ participant: pe, demo, resultsByType, ficha });
-      }
-    }
+  // Get ficha_datos responses for demographic analysis
+  const fichaResponses = (await db('responses')
+    .join('participant_evaluations as pe', 'responses.participant_evaluation_id', 'pe.id')
+    .whereIn('pe.evaluation_id', evalIds)
+    .where('responses.questionnaire_type', 'ficha_datos')
+    .select('responses.responses', 'pe.participant_id', 'pe.id as participant_evaluation_id'))
+    .filter(r => evaluatedPeIds.has(r.participant_evaluation_id));
 
-    const totalParticipants = await db('participant_evaluations')
-      .whereIn('evaluation_id', evalIds)
-      .count('id as count')
-      .first();
+  // Get stress responses for typology analysis
+  const stressResponses = (await db('responses')
+    .join('participant_evaluations as pe', 'responses.participant_evaluation_id', 'pe.id')
+    .whereIn('pe.evaluation_id', evalIds)
+    .where('responses.questionnaire_type', 'estres')
+    .select('responses.responses', 'pe.participant_id', 'pe.id as participant_evaluation_id'))
+    .filter(r => evaluatedPeIds.has(r.participant_evaluation_id));
 
-    const completedParticipants = await db('participant_evaluations')
-      .whereIn('evaluation_id', evalIds)
-      .where('status', 'completed')
-      .count('id as count')
-      .first();
+  // Preguntas con mayor proporción de respuestas de riesgo. Misma población
+  // que el resto del informe: para cada cuestionario, solo los PE que tienen
+  // resultados de ESE cuestionario (así una forma no mezcla a la otra).
+  const ITEM_RISK_TYPES = ['intralaboral_a', 'intralaboral_b', 'extralaboral', 'estres'];
+  const peConResultado = {};
+  allResults.forEach(r => {
+    (peConResultado[r.questionnaire_type] || (peConResultado[r.questionnaire_type] = new Set()))
+      .add(r.participant_evaluation_id);
+  });
+  const itemRiskRows = await db('responses')
+    .join('participant_evaluations as pe', 'responses.participant_evaluation_id', 'pe.id')
+    .whereIn('pe.evaluation_id', evalIds)
+    .whereIn('responses.questionnaire_type', ITEM_RISK_TYPES)
+    .whereNotNull('responses.completed_at')
+    .select('responses.responses', 'responses.questionnaire_type', 'pe.id as participant_evaluation_id');
+  const itemRisk = {};
+  ITEM_RISK_TYPES.forEach(type => {
+    const ids = peConResultado[type] || new Set();
+    itemRisk[type] = analyzeItemRisk(type, itemRiskRows.filter(r =>
+      r.questionnaire_type === type && ids.has(r.participant_evaluation_id)));
+  });
 
-    // La ficha y el estrés solo cuentan para quienes tienen resultados: es la
-    // misma población que el resto del informe (aggResults.population.total).
-    // Sin este filtro, quien llenó la ficha pero no terminó la batería inflaba
-    // las gráficas sociodemográficas (Manuela Beltrán: 331 evaluados, género
-    // sumaba 340).
-    const evaluatedPeIds = new Set(allResults.map(r => r.participant_evaluation_id));
+  // Quienes no autorizaron y NO están en la población del informe. El
+  // rechazo se puede registrar después de haber respondido (o el evaluador
+  // pudo cargar respuestas por foto/Excel): esa persona ya cuenta como
+  // evaluada, y contarla también aquí la sumaba dos veces.
+  const declinedNoEvaluados = (await db('participant_evaluations')
+    .whereIn('evaluation_id', evalIds)
+    .whereNotNull('consent_declined_at')
+    .whereNot('status', 'completed')
+    .select('id'))
+    .filter(r => !evaluatedPeIds.has(r.id)).length;
 
-    // Get ficha_datos responses for demographic analysis
-    const fichaResponses = (await db('responses')
-      .join('participant_evaluations as pe', 'responses.participant_evaluation_id', 'pe.id')
-      .whereIn('pe.evaluation_id', evalIds)
-      .where('responses.questionnaire_type', 'ficha_datos')
-      .select('responses.responses', 'pe.participant_id', 'pe.id as participant_evaluation_id'))
-      .filter(r => evaluatedPeIds.has(r.participant_evaluation_id));
+  // Get evaluator info
+  const evaluator = await db('users')
+    .where('id', req.user.userId)
+    .select('email', 'full_name', 'professional_title', 'license_number', 'signature_image', 'logo_image')
+    .first();
 
-    // Get stress responses for typology analysis
-    const stressResponses = (await db('responses')
-      .join('participant_evaluations as pe', 'responses.participant_evaluation_id', 'pe.id')
-      .whereIn('pe.evaluation_id', evalIds)
-      .where('responses.questionnaire_type', 'estres')
-      .select('responses.responses', 'pe.participant_id', 'pe.id as participant_evaluation_id'))
-      .filter(r => evaluatedPeIds.has(r.participant_evaluation_id));
+  // Aggregate data
+  const demographics = aggregateExtendedDemographics(fichaResponses);
+  const aggResults = aggregateResultsByForm(allResults);
+  const atRiskDimensions = getAtRiskDimensions(aggResults);
+  // Las fichas solo se leen de personas evaluadas, pero alguien puede tener
+  // resultados sin ficha (Petroworks, dic-2026: 373 evaluados, 372 fichas).
+  // El total de la sección sociodemográfica es la población evaluada: si no,
+  // el informe decía "373 participantes" en un párrafo y "de los 372" en el
+  // siguiente, y quien no tiene ficha no aparecía como "Sin respuesta".
+  if (aggResults.population.total > (demographics.total || 0)) {
+    demographics.total = aggResults.population.total;
+  }
 
-    // Preguntas con mayor proporción de respuestas de riesgo. Misma población
-    // que el resto del informe: para cada cuestionario, solo los PE que tienen
-    // resultados de ESE cuestionario (así una forma no mezcla a la otra).
-    const ITEM_RISK_TYPES = ['intralaboral_a', 'intralaboral_b', 'extralaboral', 'estres'];
-    const peConResultado = {};
-    allResults.forEach(r => {
-      (peConResultado[r.questionnaire_type] || (peConResultado[r.questionnaire_type] = new Set()))
-        .add(r.participant_evaluation_id);
-    });
-    const itemRiskRows = await db('responses')
-      .join('participant_evaluations as pe', 'responses.participant_evaluation_id', 'pe.id')
-      .whereIn('pe.evaluation_id', evalIds)
-      .whereIn('responses.questionnaire_type', ITEM_RISK_TYPES)
-      .whereNotNull('responses.completed_at')
-      .select('responses.responses', 'responses.questionnaire_type', 'pe.id as participant_evaluation_id');
-    const itemRisk = {};
-    ITEM_RISK_TYPES.forEach(type => {
-      const ids = peConResultado[type] || new Set();
-      itemRisk[type] = analyzeItemRisk(type, itemRiskRows.filter(r =>
-        r.questionnaire_type === type && ids.has(r.participant_evaluation_id)));
-    });
+  // Resolve editable report texts: defaults <- saved overrides <- inline (unsaved editor) overrides
+  const defaultTexts = templates.buildDefaultOrgTexts({
+    companyName: evaluation.company_name,
+    totalEvaluated: aggResults.population.total,
+    city: templates.resolveReportCity(demographics)
+  });
+  const savedOverrides = parseJsonMaybe(evaluation.report_text_overrides);
+  let reportTexts = templates.mergeOrgTexts(defaultTexts, savedOverrides);
+  if (inlineTexts) {
+    reportTexts = templates.mergeOrgTexts(reportTexts, inlineTexts);
+  }
+  const stressTypology = aggregateStressTypology(stressResponses);
+  const riskMatrix = buildRiskPrioritizationMatrix(aggResults);
+  const areaResults = aggregateResultsByArea(allResults, fichaResponses);
+  // En el consolidado, una sección por evaluación (centro de costo), en el
+  // orden en que se eligieron. Mismo bloque de dibujo que las sedes.
+  const evaluationGroups = esConsolidado
+    ? evalIds
+        .map(id => ({
+          name: evalById[id].name,
+          agg: aggregateResultsByForm(allResults.filter(r => String(r.evaluation_id) === id)),
+        }))
+        .filter(g => g.agg.population.total > 0)
+    : [];
+  // Confidencialidad: con menos de 5 personas la sección de una evaluación
+  // serían casi los resultados de una persona entregados a la empresa. Mismo
+  // umbral que las sedes; esas personas siguen contando en el total.
+  const MIN_GRUPO = 5;
+  const evaluacionesOmitidas = evaluationGroups.filter(g => g.agg.population.total < MIN_GRUPO).map(g => g.name);
+  const evaluationGroupsVisibles = evaluationGroups.filter(g => g.agg.population.total >= MIN_GRUPO);
+  const cargoResults = aggregateResultsByCargo(allResults, fichaResponses);
+  const demandasPorCargo = buildDemandasPorCargo(cargoResults);
 
-    // Quienes no autorizaron y NO están en la población del informe. El
-    // rechazo se puede registrar después de haber respondido (o el evaluador
-    // pudo cargar respuestas por foto/Excel): esa persona ya cuenta como
-    // evaluada, y contarla también aquí la sumaba dos veces.
-    const declinedNoEvaluados = (await db('participant_evaluations')
-      .whereIn('evaluation_id', evalIds)
-      .whereNotNull('consent_declined_at')
-      .whereNot('status', 'completed')
-      .select('id'))
-      .filter(r => !evaluatedPeIds.has(r.id)).length;
+  const evaluatorObj = {
+    email: evaluator?.email || '',
+    fullName: evaluator?.full_name || evaluator?.email || `Evaluador ${BRAND_NAME}`,
+    title: evaluator?.professional_title || 'Especialista en Psicología Ocupacional y Organizacional',
+    license: evaluator?.license_number || null,
+    signatureImage: evaluator?.signature_image || null,
+    logoImage: evaluator?.logo_image || null,
+  };
 
-    // Get evaluator info
-    const evaluator = await db('users')
-      .where('id', req.user.userId)
-      .select('email', 'full_name', 'professional_title', 'license_number', 'signature_image', 'logo_image')
-      .first();
-
-    // Aggregate data
-    const demographics = aggregateExtendedDemographics(fichaResponses);
-    const aggResults = aggregateResultsByForm(allResults);
-    const atRiskDimensions = getAtRiskDimensions(aggResults);
-    // Las fichas solo se leen de personas evaluadas, pero alguien puede tener
-    // resultados sin ficha (Petroworks, dic-2026: 373 evaluados, 372 fichas).
-    // El total de la sección sociodemográfica es la población evaluada: si no,
-    // el informe decía "373 participantes" en un párrafo y "de los 372" en el
-    // siguiente, y quien no tiene ficha no aparecía como "Sin respuesta".
-    if (aggResults.population.total > (demographics.total || 0)) {
-      demographics.total = aggResults.population.total;
-    }
-
-    // Resolve editable report texts: defaults <- saved overrides <- inline (unsaved editor) overrides
-    const defaultTexts = templates.buildDefaultOrgTexts({
-      companyName: evaluation.company_name,
-      totalEvaluated: aggResults.population.total,
-      city: templates.resolveReportCity(demographics)
-    });
-    const savedOverrides = parseJsonMaybe(evaluation.report_text_overrides);
-    let reportTexts = templates.mergeOrgTexts(defaultTexts, savedOverrides);
-    if (inlineTexts) {
-      reportTexts = templates.mergeOrgTexts(reportTexts, inlineTexts);
-    }
-    const stressTypology = aggregateStressTypology(stressResponses);
-    const riskMatrix = buildRiskPrioritizationMatrix(aggResults);
-    const areaResults = aggregateResultsByArea(allResults, fichaResponses);
-    // En el consolidado, una sección por evaluación (centro de costo), en el
-    // orden en que se eligieron. Mismo bloque de dibujo que las sedes.
-    const evaluationGroups = esConsolidado
-      ? evalIds
-          .map(id => ({
-            name: evalById[id].name,
-            agg: aggregateResultsByForm(allResults.filter(r => String(r.evaluation_id) === id)),
-          }))
-          .filter(g => g.agg.population.total > 0)
-      : [];
-    // Confidencialidad: con menos de 5 personas la sección de una evaluación
-    // serían casi los resultados de una persona entregados a la empresa. Mismo
-    // umbral que las sedes; esas personas siguen contando en el total.
-    const MIN_GRUPO = 5;
-    const evaluacionesOmitidas = evaluationGroups.filter(g => g.agg.population.total < MIN_GRUPO).map(g => g.name);
-    const evaluationGroupsVisibles = evaluationGroups.filter(g => g.agg.population.total >= MIN_GRUPO);
-    const cargoResults = aggregateResultsByCargo(allResults, fichaResponses);
-    const demandasPorCargo = buildDemandasPorCargo(cargoResults);
-
-    // Generate PDF
-    const doc = ui.createReportDoc(PDFDocument);
-
-    doc.on('error', (err) => console.error('PDFKit error:', err));
-    res.on('error', (err) => console.error('Response stream error:', err));
-
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename=Informe_BRS_${evaluation.company_name.replace(/\s+/g, '_')}_${Date.now()}.pdf`);
-    doc.pipe(res);
-
-    const evaluatorObj = {
-      email: evaluator?.email || '',
-      fullName: evaluator?.full_name || evaluator?.email || `Evaluador ${BRAND_NAME}`,
-      title: evaluator?.professional_title || 'Especialista en Psicología Ocupacional y Organizacional',
-      license: evaluator?.license_number || null,
-      signatureImage: evaluator?.signature_image || null,
-      logoImage: evaluator?.logo_image || null,
-    };
-
-    generateOrganizationalPDF(doc, {
+  return {
+    includeIndividualSummaries,
+    participantSummaries,
+    evaluatorObj,
+    payload: {
       evaluation,
       demographics,
       aggResults,
@@ -464,7 +467,28 @@ router.post('/organizational', auth, async (req, res) => {
       omitirSedes: esConsolidado,
       companyRisk: computeCompanyRiskLevel(allResults),
       evaluacionesOmitidas
-    });
+    }
+  };
+}
+
+router.post('/organizational', auth, async (req, res) => {
+  try {
+    const data = await loadOrganizationalData(req);
+    if (data.http) return res.status(data.http.status).json(data.http.body);
+    const { includeIndividualSummaries, participantSummaries, evaluatorObj, payload } = data;
+    const { evaluation } = payload;
+
+    // Generate PDF
+    const doc = ui.createReportDoc(PDFDocument);
+
+    doc.on('error', (err) => console.error('PDFKit error:', err));
+    res.on('error', (err) => console.error('Response stream error:', err));
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename=Informe_BRS_${evaluation.company_name.replace(/\s+/g, '_')}_${Date.now()}.pdf`);
+    doc.pipe(res);
+
+    generateOrganizationalPDF(doc, payload);
 
     // Append individual summaries if requested
     if (includeIndividualSummaries && participantSummaries.length > 0) {
@@ -478,6 +502,45 @@ router.post('/organizational', auth, async (req, res) => {
 
   } catch (error) {
     console.error('Error generating organizational report:', error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Error interno del servidor' });
+    } else {
+      try { res.destroy(); } catch (_) {}
+    }
+  }
+});
+
+// ============================================================
+// ORGANIZATIONAL PRESENTATION - PowerPoint para exponer el informe
+// ============================================================
+// Mismo cuerpo que /organizational ({ evaluationId, evaluationIds?, texts? }) y
+// mismos permisos y candado de pago: sale de loadOrganizationalData().
+router.post('/presentation', auth, async (req, res) => {
+  try {
+    const data = await loadOrganizationalData(req, { withIndividualSummaries: false });
+    if (data.http) return res.status(data.http.status).json(data.http.body);
+    const { payload } = data;
+
+    // Sin resultados no hay nada que exponer: mejor decirlo que entregar una
+    // presentación con las diapositivas de resultados vacías.
+    if (!payload.aggResults.population.total) {
+      return res.status(400).json({
+        error: 'NO_RESULTS',
+        message: 'Esta evaluación todavía no tiene resultados calculados para armar la presentación.'
+      });
+    }
+
+    // stream() y no write(): en pptxgenjs 3.12 es la única salida a Buffer que
+    // respeta `compression` (cada gráfica embebe su hoja de datos; sin
+    // comprimir el archivo pesa ~5 veces más).
+    const buffer = await buildOrganizationalPresentation(payload).stream({ compression: true });
+    const nombre = String(payload.evaluation.company_name || 'empresa').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '') || 'empresa';
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
+    res.setHeader('Content-Disposition', `attachment; filename="Presentacion_BRS_${Date.now()}.pptx"; filename*=UTF-8''${encodeURIComponent(`Presentacion_BRS_${nombre}_${Date.now()}.pptx`)}`);
+    res.setHeader('Content-Length', buffer.length);
+    res.end(buffer);
+  } catch (error) {
+    console.error('Error generating organizational presentation:', error);
     if (!res.headersSent) {
       res.status(500).json({ error: 'Error interno del servidor' });
     } else {
