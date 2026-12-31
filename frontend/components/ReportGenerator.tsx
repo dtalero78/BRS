@@ -622,17 +622,6 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
               </div>
             </ProductSection>
 
-            {presentationConfig && (
-              <PresentationSection
-                open={!sinEvaluacion && reportType === 'presentation'}
-                price={presentationConfig.charged ? formatCop(presentationConfig.priceCop) : undefined}
-                onToggle={() => toggleSection('presentation')}
-              >
-                {combinadas}
-                {presentationBody}
-              </PresentationSection>
-            )}
-
             <ProductSection
               id="individual"
               icon={User}
@@ -707,6 +696,17 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
                 </div>
               </>)}
             </ProductSection>
+
+            {presentationConfig && (
+              <PresentationSection
+                open={!sinEvaluacion && reportType === 'presentation'}
+                price={presentationConfig.charged ? formatCop(presentationConfig.priceCop) : undefined}
+                onToggle={() => toggleSection('presentation')}
+              >
+                {combinadas}
+                {presentationBody}
+              </PresentationSection>
+            )}
           </div>
         </Step>
       </div>
