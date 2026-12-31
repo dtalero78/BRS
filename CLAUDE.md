@@ -164,7 +164,7 @@ responses (id, participant_evaluation_id, questionnaire_type, responses, complet
 results (id, participant_evaluation_id, questionnaire_type, results, calculated_at, created_at)
 
 -- Pagos por prueba (Wompi)
-payments (id, user_id, reference [unique], amount_in_cents, currency, unit_price_in_cents, quantity, status, wompi_transaction_id, payment_method, wompi_payload, approved_at, created_at, updated_at)
+payments (id, user_id, reference [unique], kind ['tests'|'presentation'], presentation_key, amount_in_cents, currency, unit_price_in_cents, quantity, status, wompi_transaction_id, payment_method, wompi_payload, approved_at, created_at, updated_at)
 payment_items (id, payment_id, participant_evaluation_id)
 -- participant_evaluations también tiene paid_at + payment_id (prueba liberada)
 -- evaluations tiene paid/paid_at/paid_by (interruptor manual del admin para toda la evaluación)
@@ -251,7 +251,7 @@ Dimensiones con sufijo `_total` son totales de dominio.
 ### Reportes (`/api/reports`)
 - `POST /individual` - PDF individual (`{participantEvaluationId}`)
 - `POST /organizational` - PDF organizacional (`{evaluationId}`)
-- `POST /presentation` - Presentación de PowerPoint del informe organizacional (`{evaluationId, evaluationIds?, texts?}`); `400 NO_RESULTS` si no hay resultados
+- `POST /presentation` - Presentación de PowerPoint del informe organizacional (`{evaluationId, evaluationIds?, texts?}`); `400 NO_RESULTS` si no hay resultados; `403 PRESENTATION_NOT_PURCHASED` si no se ha pagado
 
 ### Acceso Participante (`/api/participant-access`)
 - `POST /lookup` - **Puerta general**: `{documentNumber}` → lista de tokens de esa persona. Público, con límite de intentos fallidos.
@@ -267,6 +267,7 @@ Dimensiones con sufijo `_total` son totales de dominio.
 - `GET /config` - ¿Está activo el cobro? precio por prueba, ambiente (sandbox/producción)
 - `GET /pending` - Pruebas sin pagar de sus empresas (agrupables por evaluación) + totales
 - `POST /checkout` - `{participantEvaluationIds}` → crea la orden y devuelve `checkoutUrl` de Wompi con el monto firmado
+- `GET /presentation` | `POST /presentation/checkout` - Presentación de PowerPoint ($45.000): estado + portada para la vista previa, y orden de pago (`{evaluationId, evaluationIds?}`)
 - `POST /verify` - `{transactionId}` (tras el redirect) o `{reference}` → consulta a Wompi y aplica el estado
 - `GET /` - Historial de órdenes | `GET /:reference` - Detalle con las pruebas incluidas
 - `POST /wompi/events` - **Webhook público** de Wompi (verifica el checksum con `WOMPI_EVENTS_SECRET`)
@@ -455,7 +456,7 @@ Lo decide el **prefijo de la llave pública**: `pub_test_` → `https://sandbox.
 - Sin `WOMPI_PUBLIC_KEY`, `WOMPI_INTEGRITY_SECRET` o precio, `GET /config` devuelve `enabled: false`, la página lo explica y `POST /checkout` responde `503` (fail-closed).
 
 ### Env vars
-`WOMPI_PUBLIC_KEY`, `WOMPI_INTEGRITY_SECRET`, `WOMPI_EVENTS_SECRET`, `BRS_TEST_PRICE_COP` (entero en pesos), `BRS_TEST_PRICE_BULK_COP` (precio por volumen, opcional), `BRS_TEST_BULK_MIN_QTY` (umbral, default 250), `BRS_PUBLIC_URL` (base del `redirect-url`; fallback `FRONTEND_URL` y luego el host del request).
+`WOMPI_PUBLIC_KEY`, `WOMPI_INTEGRITY_SECRET`, `WOMPI_EVENTS_SECRET`, `BRS_TEST_PRICE_COP` (entero en pesos), `BRS_TEST_PRICE_BULK_COP` (precio por volumen, opcional), `BRS_TEST_BULK_MIN_QTY` (umbral, default 250), `BRS_PRESENTATION_PRICE_COP` (presentación de PowerPoint, default 45000), `BRS_PUBLIC_URL` (base del `redirect-url`; fallback `FRONTEND_URL` y luego el host del request).
 
 ### Archivos
 - `backend/migrations/20260903000001_add_wompi_payments.js`
@@ -1089,7 +1090,7 @@ Pedido de una empresa (2026-11-23): "¿se pueden tener las preguntas que más ri
 
 ## PRESENTACIÓN DE POWERPOINT DEL INFORME ORGANIZACIONAL
 
-Los psicólogos **exponen** el informe a la empresa, y hasta ahora armaban las diapositivas a mano copiando cifras del PDF. `POST /api/reports/presentation` entrega un `.pptx` (~28 diapositivas, 16:9) listo para exponer; en la UI es la tercera opción de `/evaluator/reports` ("Presentación").
+Los psicólogos **exponen** el informe a la empresa, y hasta ahora armaban las diapositivas a mano copiando cifras del PDF. `POST /api/reports/presentation` entrega un `.pptx` (~28 diapositivas, 16:9) listo para exponer; en `/evaluator/reports` es la opción "Descarga la presentación en PowerPoint de tu informe". **Se cobra aparte: $45.000 por Wompi** (ver más abajo).
 
 **No reemplaza al PDF: lo resume.** El PDF es el documento técnico (metodología, definiciones, narrativa por dimensión); la presentación lleva pocas cifras por diapositiva, gráficas grandes y, en las **notas del orador**, lo que conviene decir (ahí va la narrativa que el PDF imprime en el cuerpo).
 
@@ -1113,6 +1114,22 @@ Lo único derivado es `buildHeadline()` (sumas y porcentajes sobre conteos que e
 - Usa los **textos guardados** del informe organizacional (objetivo, recomendaciones, ciudad). Lo que el evaluador tenga a medio editar en el modal del PDF sin guardar no llega; el endpoint sí acepta `texts` en el cuerpo, igual que `/organizational`.
 - Todo el texto va marcado `lang: es-CO`: sin eso PowerPoint lo revisa como inglés y subraya en rojo cada palabra al editar.
 
+### Se paga aparte ($45.000)
+`BRS_PRESENTATION_PRICE_COP` (default 45000). Es otra clase de orden en la misma tabla `payments` (`kind = 'presentation'`, referencia `BRSP-…`): mismo checkout, webhook, `/verify` e historial que las pruebas, y sin `payment_items`.
+
+- **La compra cubre el conjunto EXACTO de evaluaciones** (`payments.presentation_key`: `"12"` o `"12-15"`, ordenado). Pagar la de A+B no libera la de A sola: si no, una compra con todas las evaluaciones de la empresa las liberaría una por una.
+- **La orden aprobada ES la liberación** (`isPresentationPurchased()`); no hay una segunda marca que se pueda desincronizar. `applyTransaction()` no cambió.
+- **Las pruebas siguen yendo primero.** La presentación trae los mismos resultados que el informe, así que con pruebas sin pagar no se descarga — ni se deja pagar (`409 TESTS_UNPAID`): cobrar algo que después no baja sería peor. `evaluations.paid` (cortesía del admin) libera las pruebas, no la presentación.
+- El checkout y la descarga validan con las mismas funciones de `utils/report-access.js`, que también usa el informe organizacional.
+- Super-admin descarga sin pagar.
+- **Licenciatarios** (`BRAND_REQUIRE_PAID_EVALUATION=false`): la opción **no aparece** salvo `BRAND_PRESENTATION=true`, y ahí es sin costo.
+
+### Vista previa antes de pagar
+`GET /api/payments/presentation?evaluationId=&evaluationIds=12,15` devuelve el estado y **solo la portada** (`coverContent()`, la misma que usa el archivo). Las demás diapositivas son imágenes **ya borrosas** de una presentación de ejemplo con datos ficticios (`frontend/public/presentacion-muestra/`), no las de la empresa con un filtro CSS: ese desenfoque se quita desde el navegador y regalaría los resultados. La pantalla lo aclara. `CoverSlide` en `PresentationPreview.tsx` copia a mano el diseño de `coverSlide()`: al cambiar uno hay que cambiar el otro.
+
+### Modal de novedad con video
+`frontend/components/NovedadModal.tsx`, en el menú del evaluador: sale sola una vez por persona al entrar (localStorage `brs_novedades_vistas_<userId>`), se cierra con la X, Escape, "Ahora no" o tocando afuera. No le sale a quien no tiene evaluaciones ni donde la presentación está apagada. Se vuelve a ver desde "Ver cómo funciona" en Reportes. Para otra novedad: video nuevo en `public/novedades/` y un `id` **nuevo**. El video es la pantalla real grabada en local con datos inventados; si cambia la pantalla, se regraba con el mismo nombre.
+
 ### Gotchas de pptxgenjs
 - **Versión 3.12, no 4.x.** La 4 carga `node:fs` con `import()` dinámico y revienta dentro de Jest ("A dynamic import callback was invoked without --experimental-vm-modules").
 - Los **márgenes de celda de tabla van en pulgadas**; un `8` pensado como puntos son 8 pulgadas y la tabla ocupa toda la diapositiva.
@@ -1126,8 +1143,12 @@ Lo único derivado es `buildHeadline()` (sumas y porcentajes sobre conteos que e
 ### Archivos
 - `backend/utils/presentation-pptx.js` — `buildOrganizationalPresentation(payload)`, `buildHeadline()`, `rankInterventionPlan()`
 - `backend/routes/reports.js` — `loadOrganizationalData()` + `POST /presentation`
-- `backend/tests/presentation-pptx.test.js`
-- `frontend/components/ReportGenerator.tsx` — opción "Presentación" y descarga
+- `backend/tests/presentation-pptx.test.js`, `backend/tests/presentation-purchase.test.js`
+- `backend/migrations/20261231000001_add_presentation_purchases.js` — `payments.kind`, `payments.presentation_key`
+- `backend/utils/report-access.js` — permisos, pruebas sin pagar y compra (compartido con el informe y el checkout)
+- `backend/routes/payments.js` — `GET /presentation`, `POST /presentation/checkout`
+- `frontend/components/PresentationPreview.tsx`, `NovedadModal.tsx`
+- `frontend/components/ReportGenerator.tsx` — opción de la presentación: vista previa, pago y descarga
 
 ## SISTEMA DE UI - FLOWLAYOUT
 

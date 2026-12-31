@@ -12,7 +12,8 @@ const { drawBarList, drawDonutChart, drawGauge, drawLevelCards, drawTable, drawC
 const { aggregateDemographics, aggregateExtendedDemographics, aggregateResultsByForm, summarizeSofi, getAtRiskDimensions, aggregateStressTypology, buildRiskPrioritizationMatrix, aggregateResultsByArea, aggregateResultsByCargo, buildDemandasPorCargo, resolveFicha, sumCounts } = require('../utils/report-data-aggregator');
 const templates = require('../utils/report-templates');
 const { buildOrganizationalPresentation } = require('../utils/presentation-pptx');
-const { BRAND_NAME } = require('../config/brand');
+const { resolveReportEvaluations, reportEvaluationName, countUnpaidTests, isPresentationPurchased } = require('../utils/report-access');
+const { BRAND_NAME, PRESENTATION_ENABLED } = require('../config/brand');
 
 // ============================================================
 // INDIVIDUAL REPORT - PDF for a single participant
@@ -179,54 +180,19 @@ async function loadOrganizationalData(req, { withIndividualSummaries = true } = 
   // La presentación no lleva resúmenes por persona: no se consultan.
   const includeIndividualSummaries = withIndividualSummaries && !!req.body.includeIndividualSummaries;
 
-  if (!evaluationId) {
-    return { http: { status: 400, body: { error: 'evaluationId es requerido' } } };
-  }
-
   // Informe global de varias evaluaciones de la MISMA empresa (Petroworks,
   // dic-2026: una evaluación por centro de costo). `evaluationId` sigue
   // siendo la principal (portada, textos editados); `evaluationIds` suma
   // las demás. Cada una sale además en su propia sección.
-  const extraIds = Array.isArray(req.body.evaluationIds) ? req.body.evaluationIds : [];
-  // Tope antes de recorrer la lista; solo ids escalares (no arreglos anidados).
-  if (extraIds.length > 60 || [evaluationId, ...extraIds].some(v => typeof v !== 'string' && typeof v !== 'number')) {
-    return { http: { status: 400, body: { error: 'evaluationIds inválido' } } };
-  }
-  const evalIds = [...new Set([evaluationId, ...extraIds].map(v => String(v)))];
-  if (evalIds.some(v => !/^\d{1,9}$/.test(v)) || evalIds.length > 60) {
-    return { http: { status: 400, body: { error: 'evaluationIds inválido' } } };
-  }
+  const scope = await resolveReportEvaluations(req.user, evaluationId, req.body.evaluationIds);
+  if (scope.http) return scope;
+  const { evalIds, rows: evaluacionesRows, principal } = scope;
   const esConsolidado = evalIds.length > 1;
 
-  // Get evaluation + company data
-  const evaluationQuery = db('evaluations as e')
-    .join('companies as c', 'e.company_id', 'c.id')
-    .whereIn('e.id', evalIds)
-    .select(
-      'e.id', 'e.name', 'e.description', 'e.start_date', 'e.end_date', 'e.status', 'e.paid',
-      'e.include_coping',
-      'e.include_sofi',
-      'e.report_text_overrides',
-      'e.company_id',
-      'c.name as company_name', 'c.nit as company_nit'
-    );
-
-  if (!isSuperAdmin(req.user)) {
-    evaluationQuery.whereIn('e.company_id', await getOwnedCompanyIds(req.user.userId));
-  }
-
-  const evaluacionesRows = await evaluationQuery;
-  // Todas deben existir, ser del usuario y de la misma empresa: un informe
-  // organizacional mezclando empresas no tiene sentido y filtraría datos.
-  if (evaluacionesRows.length !== evalIds.length
-    || new Set(evaluacionesRows.map(e => e.company_id)).size > 1) {
-    return { http: { status: 404, body: { error: 'Evaluación no encontrada' } } };
-  }
-  const principal = evaluacionesRows.find(e => String(e.id) === String(evaluationId));
   const evaluation = principal && esConsolidado
     ? {
         ...principal,
-        name: `Informe consolidado (${evalIds.length} evaluaciones)`,
+        name: reportEvaluationName(evaluacionesRows, principal),
         paid: evaluacionesRows.every(e => e.paid),
         start_date: evaluacionesRows.map(e => e.start_date).filter(Boolean).sort((a, b) => new Date(a) - new Date(b))[0] || principal.start_date,
         end_date: evaluacionesRows.map(e => e.end_date).filter(Boolean).sort((a, b) => new Date(a) - new Date(b)).slice(-1)[0] || principal.end_date,
@@ -239,14 +205,7 @@ async function loadOrganizationalData(req, { withIndividualSummaries = true } = 
   // la evaluacion completa). Las pruebas sin resultados no cuentan: no
   // aportan nada al informe y no tiene sentido cobrarlas para verlo.
   if (REQUIRE_PAID_EVALUATION && evaluation && !evaluation.paid && !isSuperAdmin(req.user)) {
-    const unpaidRow = await db('participant_evaluations as pe')
-      // Solo las evaluaciones que el admin no liberó completas.
-      .whereIn('pe.evaluation_id', evaluacionesRows.filter(e => !e.paid).map(e => e.id))
-      .whereNull('pe.paid_at')
-      .whereExists(db('results as r').whereRaw('r.participant_evaluation_id = pe.id'))
-      .count('* as c')
-      .first();
-    const unpaid = parseInt(unpaidRow.c) || 0;
+    const unpaid = await countUnpaidTests(evaluacionesRows);
     if (unpaid > 0) {
       return { http: { status: 403, body: {
         error: 'payment_required',
@@ -514,9 +473,26 @@ router.post('/organizational', auth, async (req, res) => {
 // ORGANIZATIONAL PRESENTATION - PowerPoint para exponer el informe
 // ============================================================
 // Mismo cuerpo que /organizational ({ evaluationId, evaluationIds?, texts? }) y
-// mismos permisos y candado de pago: sale de loadOrganizationalData().
+// mismos permisos y candado de pruebas: sale de loadOrganizationalData(). Además
+// exige la compra de la presentación (POST /api/payments/presentation/checkout).
 router.post('/presentation', auth, async (req, res) => {
   try {
+    if (!PRESENTATION_ENABLED) {
+      return res.status(403).json({ error: 'PRESENTATION_UNAVAILABLE', message: 'La presentación no está disponible en esta instancia.' });
+    }
+    // Se cobra aparte de las pruebas. Primero que la evaluación sea suya: el
+    // aviso de pago no debe confirmar que existe una evaluación ajena.
+    if (REQUIRE_PAID_EVALUATION && !isSuperAdmin(req.user)) {
+      const scope = await resolveReportEvaluations(req.user, req.body.evaluationId, req.body.evaluationIds);
+      if (scope.http) return res.status(scope.http.status).json(scope.http.body);
+      if (!(await isPresentationPurchased(scope.evalIds))) {
+        return res.status(403).json({
+          error: 'PRESENTATION_NOT_PURCHASED',
+          message: 'La presentación de PowerPoint se paga aparte. Págala para descargarla.'
+        });
+      }
+    }
+
     const data = await loadOrganizationalData(req, { withIndividualSummaries: false });
     if (data.http) return res.status(data.http.status).json(data.http.body);
     const { payload } = data;

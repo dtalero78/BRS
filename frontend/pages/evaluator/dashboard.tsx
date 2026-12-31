@@ -4,6 +4,7 @@ import FlowQuestion from '../../components/FlowQuestion';
 import FlowOption from '../../components/FlowOption';
 import FlowStats from '../../components/FlowStats';
 import useFlowKeyboard from '../../hooks/useFlowKeyboard';
+import NovedadModal, { novedadPendiente } from '../../components/NovedadModal';
 import {
   DocumentTextIcon,
   UserGroupIcon,
@@ -33,6 +34,8 @@ interface DashboardStats {
   pendingPaymentCount?: number;
   /** false en instancias sin cobro por prueba (licenciatarios). */
   paymentsEnabled?: boolean;
+  /** ¿Esta instancia ofrece la presentación de PowerPoint? */
+  presentationEnabled?: boolean;
 }
 
 export default function EvaluatorDashboard() {
@@ -49,6 +52,7 @@ export default function EvaluatorDashboard() {
   });
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<any>(null);
+  const [showNovedad, setShowNovedad] = useState(false);
 
   useEffect(() => {
     const userData = localStorage.getItem('user');
@@ -70,6 +74,11 @@ export default function EvaluatorDashboard() {
       if (response.ok) {
         const data = await response.json();
         setStats(data.stats);
+        // A quien todavía no tiene evaluaciones no le sirve; le saldrá después.
+        const u = JSON.parse(localStorage.getItem('user') || 'null');
+        if (u?.id != null && data.stats.presentationEnabled && data.stats.totalEvaluations > 0) {
+          setShowNovedad(novedadPendiente(u.id));
+        }
       }
     } catch (error) {
       console.error('Error fetching dashboard data:', error);
@@ -105,6 +114,7 @@ export default function EvaluatorDashboard() {
 
   return (
     <FlowLayout showBack={false}>
+      {showNovedad && user && <NovedadModal userId={user.id} onClose={() => setShowNovedad(false)} />}
       <FlowQuestion
         question="¿Qué deseas hacer?"
         subtitle={subtitle}

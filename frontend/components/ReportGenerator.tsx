@@ -1,7 +1,11 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { Download, FileText, User, Users, Check, Eye, Search, AlertCircle, Presentation } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import Link from 'next/link';
+import { Download, FileText, User, Users, Check, Eye, Search, AlertCircle, Presentation, CreditCard, PlayCircle } from 'lucide-react';
 import { API_URL } from '../config/api';
 import OrganizationalReportModal from './OrganizationalReportModal';
+import PresentationPreview, { type PresentationStatus } from './PresentationPreview';
+import NovedadModal from './NovedadModal';
+import { PENDING_PAYMENT_REF_KEY, formatCop } from './PaymentShared';
 
 interface Evaluation {
   id: string;
@@ -60,8 +64,8 @@ const REPORT_TYPES = {
   // los mismos cálculos que el PDF (POST /api/reports/presentation).
   presentation: {
     icon: Presentation,
-    title: 'Presentación',
-    tagline: 'PowerPoint para exponer',
+    title: 'Descarga la presentación en PowerPoint de tu informe',
+    tagline: 'Para exponerle los resultados a la empresa',
     includes: [
       'Diapositivas listas para exponer los resultados a la empresa',
       'Gráficas editables en PowerPoint, con los mismos datos del informe',
@@ -88,6 +92,15 @@ function Step({ number, title, children, hint }: { number: number; title: string
   );
 }
 
+// "12-15" → ['12', '15']. Lo usa el regreso del pago (payments/result) para dejar
+// elegidas las mismas evaluaciones que se compraron; "1" a secas abre la sección.
+function presentationFromUrl(): string[] | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  if (!params.has('presentacion')) return null;
+  return (params.get('evaluaciones') || '').split('-').filter((v) => /^\d+$/.test(v));
+}
+
 const ReportGenerator: React.FC<ReportGeneratorProps> = ({
   evaluations,
   participants = [],
@@ -108,6 +121,85 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
   // elegida (p. ej. una por centro de costo). Cada una sale además en su
   // propia sección dentro del informe.
   const [extraEvaluationIds, setExtraEvaluationIds] = useState<string[]>([]);
+
+  // Presentación de PowerPoint: se cobra aparte de las pruebas.
+  const [presentationConfig, setPresentationConfig] = useState<{ available: boolean; charged: boolean; priceCop: number } | null>(null);
+  const [presentation, setPresentation] = useState<PresentationStatus | null>(null);
+  const [presentationError, setPresentationError] = useState<string | null>(null);
+  const [showPreview, setShowPreview] = useState(false);
+  const [showVideo, setShowVideo] = useState(false);
+  const [isPaying, setIsPaying] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch(`${API_URL}/api/payments/config`, {
+          headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` },
+        });
+        if (!res.ok) return;
+        const config = (await res.json()).presentation;
+        if (!config?.available) return;
+        setPresentationConfig(config);
+        const fromUrl = presentationFromUrl();
+        if (fromUrl) {
+          setReportType('presentation');
+          const conocidas = fromUrl.filter((id) => evaluations.some((e) => String(e.id) === id));
+          if (conocidas.length) {
+            setSelectedEvaluation(conocidas[0]);
+            setExtraEvaluationIds(conocidas.slice(1));
+          }
+        }
+      } catch { /* sin config no se ofrece la presentación; los PDF siguen */ }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Una combinación distinta de evaluaciones es otra presentación (y otra
+  // compra), así que el estado se vuelve a pedir con cada cambio.
+  const extraKey = extraEvaluationIds.join(',');
+  useEffect(() => {
+    setPresentation(null);
+    setPresentationError(null);
+    setShowPreview(false);
+    if (reportType !== 'presentation' || !selectedEvaluation) return;
+    let vigente = true;
+    (async () => {
+      try {
+        const qs = new URLSearchParams({ evaluationId: selectedEvaluation, evaluationIds: extraKey });
+        const res = await fetch(`${API_URL}/api/payments/presentation?${qs}`, {
+          headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` },
+        });
+        const data = await res.json().catch(() => ({} as any));
+        if (!vigente) return;
+        if (res.ok) setPresentation(data);
+        else setPresentationError(data.message || data.error || 'No se pudo consultar la presentación.');
+      } catch {
+        if (vigente) setPresentationError('Error de conexión. Revisa tu internet y vuelve a elegir la evaluación.');
+      }
+    })();
+    return () => { vigente = false; };
+  }, [reportType, selectedEvaluation, extraKey]);
+
+  const closePreview = useCallback(() => setShowPreview(false), []);
+
+  const payPresentation = async () => {
+    setIsPaying(true);
+    try {
+      const res = await fetch(`${API_URL}/api/payments/presentation/checkout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${localStorage.getItem('token')}` },
+        body: JSON.stringify({ evaluationId: selectedEvaluation, evaluationIds: extraEvaluationIds }),
+      });
+      const data = await res.json().catch(() => ({} as any));
+      if (!res.ok) throw new Error(data.message || data.error || 'No se pudo iniciar el pago');
+      try { sessionStorage.setItem(PENDING_PAYMENT_REF_KEY, data.payment.reference); } catch {}
+      // Sale de la app: Wompi cobra y devuelve a /evaluator/payments/result.
+      window.location.href = data.checkoutUrl;
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'No se pudo iniciar el pago');
+      setIsPaying(false);
+    }
+  };
 
   // Participantes con resultados de LA evaluación seleccionada (antes se listaban
   // los de todas las evaluaciones a la vez).
@@ -194,11 +286,6 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
       return;
     }
 
-    if (reportType === 'presentation') {
-      await downloadPresentation();
-      return;
-    }
-
     if (!selectedParticipant) return;
 
     setIsGenerating(true);
@@ -256,13 +343,79 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
     }
   };
 
+  const presentationActions = (() => {
+    if (!presentation) {
+      return (
+        <div className="text-center text-sm text-gray-500">
+          {presentationError
+            || (selectedEvaluation ? 'Consultando la presentación…' : 'Elige una evaluación para ver la vista previa, pagar o descargar.')}
+        </div>
+      );
+    }
+    const boton = 'flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-3.5 font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60';
+    const primario = `${boton} bg-blue-600 text-white hover:bg-blue-700`;
+    const secundario = `${boton} border border-blue-600 text-blue-700 hover:bg-blue-50`;
+    const porPagar = !presentation.canDownload && presentation.hasResults;
+    return (
+      <div className="space-y-3">
+        {!presentation.hasResults && (
+          <p className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            <AlertCircle className="h-4 w-4 flex-shrink-0" />
+            Esta evaluación todavía no tiene resultados para armar la presentación.
+          </p>
+        )}
+        {porPagar && presentation.unpaidTests > 0 && (
+          <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            {presentation.purchased ? 'La presentación ya está pagada, pero h' : 'H'}ay {presentation.unpaidTests} prueba(s) con
+            resultados sin pagar. <Link href="/evaluator/payments" className="font-semibold underline">Págalas primero</Link>:
+            la presentación se arma con esos resultados.
+          </p>
+        )}
+        <div className="flex flex-col gap-3 sm:flex-row">
+          {!showPreview && !presentation.purchased && (
+            <button onClick={() => setShowPreview(true)} className={secundario}>
+              <Eye className="h-4 w-4" /> Ver vista previa
+            </button>
+          )}
+          {porPagar && !presentation.purchased && (
+            <button
+              onClick={payPresentation}
+              disabled={isPaying || presentation.unpaidTests > 0 || !presentation.paymentsReady}
+              className={primario}
+            >
+              <CreditCard className="h-4 w-4" />
+              {isPaying ? 'Abriendo Wompi…' : `Pagar ${formatCop(presentation.priceCop)} con Wompi`}
+            </button>
+          )}
+          {presentation.canDownload && (
+            <button onClick={downloadPresentation} disabled={isGenerating} className={primario}>
+              {isGenerating
+                ? <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-white" />
+                : <Download className="h-4 w-4" />}
+              {isGenerating ? 'Generando presentación…' : 'Descarga la presentación en PowerPoint de tu informe'}
+            </button>
+          )}
+        </div>
+        <p className="text-center text-xs text-gray-500">
+          {porPagar && !presentation.purchased
+            ? !presentation.paymentsReady
+              ? 'La pasarela de pagos no está disponible en este momento. Contacta al administrador.'
+              : `Pago único por ${presentation.evaluationCount > 1 ? `esta combinación de ${presentation.evaluationCount} evaluaciones` : 'esta evaluación'}: la descargas las veces que quieras.`
+            : presentation.canDownload && presentation.charged && !presentation.purchased
+              ? 'Como administrador la descargas sin pagar. Los evaluadores ven aquí el botón de pago.'
+              : 'Es un archivo .pptx que puedes editar en PowerPoint, Keynote o Google Slides. Usa las recomendaciones guardadas en el informe organizacional.'}
+        </p>
+      </div>
+    );
+  })();
+
   return (
     <div className="rounded-2xl bg-white p-6 sm:p-8 shadow-sm ring-1 ring-gray-100">
       <div className="space-y-8">
         {/* Paso 1 — Tipo de informe */}
         <Step number={1} title="¿Qué informe necesitas?">
-          <div className="grid gap-3 sm:grid-cols-3">
-            {(['organizational', 'individual', 'presentation'] as ReportType[]).map((type) => {
+          <div className="grid gap-3 sm:grid-cols-2">
+            {(['organizational', 'individual', ...(presentationConfig ? ['presentation'] : [])] as ReportType[]).map((type) => {
               const cfg = REPORT_TYPES[type];
               const Icon = cfg.icon;
               const active = reportType === type;
@@ -270,19 +423,27 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
                 <button
                   key={type}
                   onClick={() => setReportType(type)}
-                  className={`relative rounded-xl border p-4 text-left transition-all ${
+                  className={`relative rounded-xl border p-4 text-left transition-all ${type === 'presentation' ? 'sm:col-span-2' : ''} ${
                     active
                       ? 'border-blue-600 bg-blue-50/60 ring-1 ring-blue-600'
                       : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'
                   }`}
                 >
                   <div className="flex items-center gap-3">
-                    <div className={`flex h-9 w-9 items-center justify-center rounded-lg ${active ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-500'}`}>
+                    <div className={`flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg ${active ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-500'}`}>
                       <Icon className="h-5 w-5" />
                     </div>
-                    <div>
-                      <p className={`font-semibold ${active ? 'text-blue-900' : 'text-gray-900'}`}>{cfg.title}</p>
-                      <p className="text-xs text-gray-500">{cfg.tagline}</p>
+                    <div className="min-w-0 pr-5">
+                      <p className={`font-semibold ${active ? 'text-blue-900' : 'text-gray-900'}`}>
+                        {cfg.title}
+                        {type === 'presentation' && (
+                          <span className="ml-2 inline-block rounded-full bg-emerald-100 px-2 py-0.5 align-middle text-xs font-semibold text-emerald-800">Nuevo</span>
+                        )}
+                      </p>
+                      <p className="text-xs text-gray-500">
+                        {cfg.tagline}
+                        {type === 'presentation' && presentationConfig?.charged && ` · ${formatCop(presentationConfig.priceCop)}`}
+                      </p>
                     </div>
                   </div>
                   {active && (
@@ -308,6 +469,11 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
                 </li>
               ))}
             </ul>
+            {reportType === 'presentation' && (
+              <button onClick={() => setShowVideo(true)} className="mt-3 inline-flex items-center gap-1.5 text-left text-sm font-medium text-blue-700 hover:underline">
+                <PlayCircle className="h-4 w-4 flex-shrink-0" /> Ver cómo funciona (video corto)
+              </button>
+            )}
           </div>
         </Step>
 
@@ -490,7 +656,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
             <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-gray-500">
               <FileText className="h-4 w-4 text-gray-400" />
               <span className="font-medium text-gray-900">
-                {REPORT_TYPES[reportType].title}
+                {reportType === 'presentation' ? 'Presentación' : REPORT_TYPES[reportType].title}
               </span>
               <span className="text-gray-300">·</span>
               <span>{currentEvaluation?.name}</span>
@@ -503,6 +669,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
             </div>
           )}
 
+          {reportType === 'presentation' ? presentationActions : (<>
           <button
             onClick={handleGenerateReport}
             disabled={isGenerating || !canGenerate}
@@ -511,12 +678,7 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
             {isGenerating ? (
               <>
                 <div className="h-4 w-4 animate-spin rounded-full border-b-2 border-white"></div>
-                {reportType === 'presentation' ? 'Generando presentación…' : 'Generando informe…'}
-              </>
-            ) : reportType === 'presentation' ? (
-              <>
-                <Download className="h-4 w-4" />
-                Descargar presentación (PowerPoint)
+                Generando informe…
               </>
             ) : reportType === 'organizational' ? (
               <>
@@ -534,12 +696,16 @@ const ReportGenerator: React.FC<ReportGeneratorProps> = ({
           <p className="mt-3 text-center text-xs text-gray-400">
             {reportType === 'organizational'
               ? 'Se abrirá una vista previa donde podrás revisar y editar los textos antes de imprimir.'
-              : reportType === 'presentation'
-                ? 'Se descarga un archivo .pptx que puedes abrir y editar en PowerPoint, Keynote o Google Slides. Usa las recomendaciones que hayas guardado en el informe organizacional.'
-                : 'El PDF se descarga automáticamente. Puede tardar unos segundos.'}
+              : 'El PDF se descarga automáticamente. Puede tardar unos segundos.'}
           </p>
+          </>)}
         </div>
       </div>
+
+      {showPreview && presentation && (
+        <PresentationPreview status={presentation} actions={presentationActions} onClose={closePreview} />
+      )}
+      {showVideo && <NovedadModal onClose={() => setShowVideo(false)} />}
 
       {showOrgModal && selectedEvaluation && (
         <OrganizationalReportModal

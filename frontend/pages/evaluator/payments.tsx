@@ -458,7 +458,7 @@ export default function EvaluatorPayments() {
                   <tr>
                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Fecha</th>
                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Referencia</th>
-                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Pruebas</th>
+                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Concepto</th>
                     <th className="px-4 py-2 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Valor</th>
                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Medio</th>
                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estado</th>
@@ -470,7 +470,7 @@ export default function EvaluatorPayments() {
                     <tr key={p.id}>
                       <td className="px-4 py-2 text-sm text-gray-600 whitespace-nowrap">{formatDate(p.createdAt)}</td>
                       <td className="px-4 py-2 text-sm font-mono text-gray-700">{p.reference}</td>
-                      <td className="px-4 py-2 text-sm text-gray-900">{p.quantity}</td>
+                      <td className="px-4 py-2 text-sm text-gray-900">{p.kind === 'presentation' ? 'Presentación PowerPoint' : `${p.quantity} prueba(s)`}</td>
                       <td className="px-4 py-2 text-sm text-gray-900 text-right">{formatCop(p.amountCop)}</td>
                       <td className="px-4 py-2 text-sm text-gray-600">{p.paymentMethod || '—'}</td>
                       <td className="px-4 py-2 text-sm">

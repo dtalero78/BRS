@@ -4,6 +4,9 @@
  *   GET  /api/payments/config              ¿esta activo el cobro? precio, ambiente
  *   GET  /api/payments/pending             pruebas sin pagar de sus empresas
  *   POST /api/payments/checkout            crea la orden y devuelve la URL de Wompi
+ *   GET  /api/payments/presentation        presentacion de PowerPoint: precio, si ya
+ *                                          se pago y la portada para la vista previa
+ *   POST /api/payments/presentation/checkout  orden para pagar la presentacion
  *   POST /api/payments/verify              tras el redirect: confirma contra Wompi
  *   GET  /api/payments                     historial de ordenes del evaluador
  *   GET  /api/payments/:reference          detalle de una orden
@@ -28,7 +31,13 @@ const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const db = require('../config/database');
 const { auth, authorize, getOwnedCompanyIds, isSuperAdmin } = require('../middleware/auth');
-const { REQUIRE_PAID_EVALUATION } = require('../config/brand');
+const { REQUIRE_PAID_EVALUATION, PRESENTATION_ENABLED, BRAND_NAME } = require('../config/brand');
+const {
+  resolveReportEvaluations, reportEvaluationName, countUnpaidTests, presentationKey, isPresentationPurchased,
+} = require('../utils/report-access');
+const { coverContent } = require('../utils/presentation-pptx');
+const { resolveReportCity } = require('../utils/report-templates');
+const { aggregateExtendedDemographics } = require('../utils/report-data-aggregator');
 const wompi = require('../services/wompi');
 
 const MAX_ITEMS_PER_CHECKOUT = 500;
@@ -53,6 +62,8 @@ function serializePayment(p, items) {
   return {
     id: p.id,
     reference: p.reference,
+    // 'tests' (pruebas) | 'presentation' (presentacion de PowerPoint)
+    kind: p.kind || 'tests',
     status: p.status,
     quantity: p.quantity,
     unitPriceCop: Math.round(p.unit_price_in_cents / 100),
@@ -196,9 +207,152 @@ router.use(auth, authorize('evaluator', 'admin'));
 
 router.get('/config', async (req, res) => {
   try {
-    res.json(await buildConfigOrUnavailable(req.user.userId));
+    res.json({ ...(await buildConfigOrUnavailable(req.user.userId)), presentation: presentationConfig() });
   } catch (err) {
     console.error('Payments config error:', err);
+    res.status(500).json({ error: 'Error interno del servidor' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Presentacion de PowerPoint del informe
+// ---------------------------------------------------------------------------
+
+function presentationConfig() {
+  const priceCop = wompi.presentationPriceCop();
+  return {
+    // ¿existe en esta instancia?
+    available: PRESENTATION_ENABLED,
+    // ¿hay que pagarla? (un licenciatario con ella prendida no paga)
+    charged: PRESENTATION_ENABLED && REQUIRE_PAID_EVALUATION,
+    // ¿se puede pagar ahora?
+    paymentsReady: wompi.isConfigured(priceCop),
+    sandbox: wompi.isSandbox(),
+    priceCop,
+  };
+}
+
+/**
+ * Estado de la presentacion de unas evaluaciones. Las condiciones son las
+ * mismas que exige la descarga: no se cobra algo que despues no se deja bajar.
+ */
+async function presentationState(user, evaluationId, evaluationIds) {
+  const scope = await resolveReportEvaluations(user, evaluationId, evaluationIds);
+  if (scope.http) return scope;
+  const [purchased, unpaidTests, conResultados] = await Promise.all([
+    isPresentationPurchased(scope.evalIds),
+    REQUIRE_PAID_EVALUATION ? countUnpaidTests(scope.rows) : 0,
+    db('results as r')
+      .join('participant_evaluations as pe', 'r.participant_evaluation_id', 'pe.id')
+      .whereIn('pe.evaluation_id', scope.evalIds)
+      .whereIn('r.questionnaire_type', ['intralaboral_a', 'intralaboral_b'])
+      .first('r.id'),
+  ]);
+  return { ...scope, purchased, unpaidTests, hasResults: !!conResultados };
+}
+
+router.get('/presentation', async (req, res) => {
+  try {
+    const config = presentationConfig();
+    if (!config.available) return res.json({ ...config });
+    const extra = String(req.query.evaluationIds || '').split(',').map((v) => v.trim()).filter(Boolean);
+    const state = await presentationState(req.user, req.query.evaluationId, extra);
+    if (state.http) return res.status(state.http.status).json(state.http.body);
+
+    // La vista previa SOLO recibe la portada. Las demas diapositivas que se ven
+    // borrosas en pantalla son imagenes de muestra: ningun resultado sin pagar
+    // sale de aqui, porque un desenfoque hecho en el navegador se quita.
+    const user = await db('users').where('id', req.user.userId)
+      .first('email', 'full_name', 'professional_title', 'license_number', 'logo_image');
+    let overrides = state.principal.report_text_overrides;
+    try { if (typeof overrides === 'string') overrides = JSON.parse(overrides); } catch (e) { overrides = null; }
+    // La ciudad sale de donde la toma la presentacion: la que escribio el
+    // evaluador o, si no, la de las fichas de las personas con resultados.
+    let ciudad = overrides && overrides.ciudad;
+    if (!ciudad) {
+      const fichas = await db('responses')
+        .join('participant_evaluations as pe', 'responses.participant_evaluation_id', 'pe.id')
+        .whereIn('pe.evaluation_id', state.evalIds)
+        .where('responses.questionnaire_type', 'ficha_datos')
+        .whereExists(db('results as r').whereRaw('r.participant_evaluation_id = pe.id'))
+        .select('responses.responses', 'pe.participant_id', 'pe.id as participant_evaluation_id');
+      ciudad = resolveReportCity(aggregateExtendedDemographics(fichas));
+    }
+    const cover = coverContent({
+      evaluation: { company_name: state.principal.company_name, name: reportEvaluationName(state.rows, state.principal) },
+      evaluator: {
+        fullName: user?.full_name || user?.email || `Evaluador ${BRAND_NAME}`,
+        title: user?.professional_title || 'Especialista en Psicología Ocupacional y Organizacional',
+        license: user?.license_number || null,
+      },
+      texts: { ciudad },
+    });
+
+    const admin = isSuperAdmin(req.user);
+    res.json({
+      ...config,
+      purchased: state.purchased,
+      hasResults: state.hasResults,
+      unpaidTests: state.unpaidTests,
+      canDownload: state.hasResults && (admin || !config.charged || (state.purchased && state.unpaidTests === 0)),
+      evaluationCount: state.evalIds.length,
+      cover: { ...cover, logoImage: user?.logo_image || null },
+    });
+  } catch (err) {
+    console.error('Payments presentation error:', err);
+    res.status(500).json({ error: 'Error interno del servidor' });
+  }
+});
+
+router.post('/presentation/checkout', async (req, res) => {
+  try {
+    const config = presentationConfig();
+    if (!config.charged || !config.paymentsReady) {
+      return res.status(503).json({
+        error: 'PAYMENTS_UNAVAILABLE',
+        message: 'La pasarela de pagos no esta disponible en este momento. Contacta al administrador.',
+      });
+    }
+    const { evaluationId, evaluationIds } = req.body || {};
+    const state = await presentationState(req.user, evaluationId, evaluationIds);
+    if (state.http) return res.status(state.http.status).json(state.http.body);
+    if (!state.hasResults) {
+      return res.status(400).json({ error: 'NO_RESULTS', message: 'Esta evaluación todavía no tiene resultados para armar la presentación.' });
+    }
+    if (state.unpaidTests > 0) {
+      return res.status(409).json({
+        error: 'TESTS_UNPAID',
+        message: `Primero paga las ${state.unpaidTests} prueba(s) con resultados que siguen pendientes; la presentación se arma con ellas.`,
+      });
+    }
+    if (state.purchased) {
+      return res.status(409).json({ error: 'ALREADY_PURCHASED', message: 'Esta presentación ya está pagada. Descárgala sin costo.' });
+    }
+
+    const amountInCents = config.priceCop * 100;
+    const reference = `BRSP-${req.user.userId}-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const [payment] = await db('payments')
+      .insert({
+        user_id: req.user.userId,
+        reference,
+        kind: 'presentation',
+        presentation_key: presentationKey(state.evalIds),
+        amount_in_cents: amountInCents,
+        currency: wompi.CURRENCY,
+        unit_price_in_cents: amountInCents,
+        quantity: 1,
+        status: 'pending',
+      })
+      .returning('*');
+
+    const redirectUrl = `${publicBaseUrl(req)}/evaluator/payments/result/`;
+    res.status(201).json({
+      payment: serializePayment(payment),
+      checkoutUrl: wompi.buildCheckoutUrl({ reference, amountInCents, redirectUrl, customerEmail: req.user.email }),
+      sandbox: config.sandbox,
+    });
+  } catch (err) {
+    console.error('Payments presentation checkout error:', err);
     res.status(500).json({ error: 'Error interno del servidor' });
   }
 });
@@ -429,6 +583,23 @@ router.get('/:reference', async (req, res) => {
     if (!superAdmin) q.where('user_id', req.user.userId);
     const payment = await q.first();
     if (!payment) return res.status(404).json({ error: 'Orden no encontrada' });
+
+    if (payment.kind === 'presentation') {
+      const evaluaciones = await db('evaluations as e')
+        .join('companies as c', 'e.company_id', 'c.id')
+        .whereIn('e.id', String(payment.presentation_key).split('-'))
+        .select('e.id', 'e.name', 'c.name as company_name')
+        .orderBy('e.id');
+      return res.json({
+        payment: {
+          ...serializePayment(payment),
+          presentation: {
+            companyName: evaluaciones[0]?.company_name || '',
+            evaluations: evaluaciones.map((e) => ({ id: e.id, name: e.name })),
+          },
+        },
+      });
+    }
 
     const items = await db('payment_items as pi')
       .join('participant_evaluations as pe', 'pi.participant_evaluation_id', 'pe.id')

@@ -96,6 +96,7 @@ export default function PaymentResult() {
   };
 
   const status = payment?.status;
+  const esPresentacion = payment?.kind === 'presentation';
 
   return (
     <FlowLayout backHref="/evaluator/payments" backLabel="Volver a pagos" maxWidth="3xl">
@@ -132,7 +133,9 @@ export default function PaymentResult() {
             <CheckCircleIcon className="mx-auto h-14 w-14 text-emerald-500" />
             <h1 className="text-2xl font-bold text-gray-900">¡Pago aprobado!</h1>
             <p className="text-sm text-gray-600">
-              {payment.quantity} prueba(s) quedaron marcadas como pagadas y ya están liberadas.
+              {esPresentacion
+                ? 'Tu presentación de PowerPoint ya está lista para descargar.'
+                : `${payment.quantity} prueba(s) quedaron marcadas como pagadas y ya están liberadas.`}
             </p>
           </>
         )}
@@ -143,7 +146,7 @@ export default function PaymentResult() {
             <h1 className="text-2xl font-bold text-gray-900">Pago en proceso</h1>
             <p className="text-sm text-gray-600">
               Wompi todavía no confirma la transacción. Algunos medios (PSE, Bancolombia) pueden tardar unos minutos.
-              Las pruebas se liberarán automáticamente cuando se apruebe.
+              {esPresentacion ? 'La presentación se liberará' : 'Las pruebas se liberarán'} automáticamente cuando se apruebe.
             </p>
             <button
               onClick={() => verify(transactionId, reference)}
@@ -164,7 +167,7 @@ export default function PaymentResult() {
             <p className="text-sm text-gray-600">
               {status === 'error'
                 ? 'La transacción no se pudo aplicar. Escribe al administrador con la referencia de abajo.'
-                : 'No se realizó ningún cobro. Puedes intentarlo de nuevo desde la página de pagos.'}
+                : 'No se realizó ningún cobro. Puedes intentarlo de nuevo cuando quieras.'}
             </p>
           </>
         )}
@@ -173,7 +176,15 @@ export default function PaymentResult() {
           <div className="mt-4 text-left rounded-lg border border-gray-200 divide-y divide-gray-100 text-sm">
             <Row label="Referencia" value={<span className="font-mono">{payment.reference}</span>} />
             <Row label="Estado" value={<PaymentStatusBadge status={payment.status} />} />
-            <Row label="Pruebas" value={`${payment.quantity} × ${formatCop(payment.unitPriceCop)}`} />
+            {esPresentacion
+              ? <Row label="Concepto" value="Presentación de PowerPoint del informe" />
+              : <Row label="Pruebas" value={`${payment.quantity} × ${formatCop(payment.unitPriceCop)}`} />}
+            {payment.presentation && (
+              <>
+                <Row label="Empresa" value={payment.presentation.companyName} />
+                <Row label={payment.presentation.evaluations.length > 1 ? 'Evaluaciones' : 'Evaluación'} value={payment.presentation.evaluations.map((e) => e.name).join(', ')} />
+              </>
+            )}
             <Row label="Total" value={<span className="font-semibold">{formatCop(payment.amountCop)}</span>} />
             {payment.paymentMethod && <Row label="Medio de pago" value={payment.paymentMethod} />}
             {payment.transactionId && <Row label="Transacción Wompi" value={<span className="font-mono">{payment.transactionId}</span>} />}
@@ -210,7 +221,15 @@ export default function PaymentResult() {
             <Link href="/evaluator/payments" className="inline-flex items-center px-4 py-2 rounded-md border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50">
               Volver a pagos
             </Link>
-            {status === 'approved' && (
+            {esPresentacion && (
+              <Link
+                href={`/evaluator/reports?presentacion=1&evaluaciones=${(payment.presentation?.evaluations || []).map((e) => e.id).join('-')}`}
+                className="inline-flex items-center px-4 py-2 rounded-md bg-blue-600 text-sm font-medium text-white hover:bg-blue-700"
+              >
+                {status === 'approved' ? 'Ir a descargar la presentación' : 'Volver a la presentación'}
+              </Link>
+            )}
+            {status === 'approved' && !esPresentacion && (
               <Link href="/evaluator/reports" className="inline-flex items-center px-4 py-2 rounded-md bg-blue-600 text-sm font-medium text-white hover:bg-blue-700">
                 Ir a reportes
               </Link>

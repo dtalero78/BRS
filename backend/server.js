@@ -314,7 +314,7 @@ app.get('/api/evaluator/dashboard', require('./middleware/auth').auth, async (re
     // Pruebas ya respondidas que siguen sin pagar: son las que bloquean los
     // informes, y el numero que ve el evaluador en el hub.
     let pendingPaymentCount = 0;
-    const { REQUIRE_PAID_EVALUATION } = require('./config/brand');
+    const { REQUIRE_PAID_EVALUATION, PRESENTATION_ENABLED } = require('./config/brand');
     if (REQUIRE_PAID_EVALUATION) {
       const pendingRow = await db('participant_evaluations as pe')
         .join('evaluations as e', 'pe.evaluation_id', 'e.id')
@@ -336,7 +336,8 @@ app.get('/api/evaluator/dashboard', require('./middleware/auth').auth, async (re
       pendingAssessments: totalParticipants - completedParticipants,
       averageCompletion: averageCompletion,
       pendingPaymentCount,
-      paymentsEnabled: REQUIRE_PAID_EVALUATION
+      paymentsEnabled: REQUIRE_PAID_EVALUATION,
+      presentationEnabled: PRESENTATION_ENABLED
     };
 
     res.json({

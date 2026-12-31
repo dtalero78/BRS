@@ -562,6 +562,7 @@ module.exports = {
   drawStackedRiskBars,
   levelTone,
   levelColor,
+  RISK_COLORS,
   RISK_ORDER,
   RISK_LABELS,
   SOFI_ORDER,

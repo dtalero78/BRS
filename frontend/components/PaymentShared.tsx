@@ -7,6 +7,8 @@
 export interface Payment {
   id: number;
   reference: string;
+  /** Qué se compró: pruebas o la presentación de PowerPoint del informe. */
+  kind: 'tests' | 'presentation';
   status: 'pending' | 'approved' | 'declined' | 'voided' | 'error';
   quantity: number;
   unitPriceCop: number;
@@ -16,6 +18,7 @@ export interface Payment {
   createdAt: string;
   approvedAt: string | null;
   items?: PaymentItem[];
+  presentation?: { companyName: string; evaluations: Array<{ id: number; name: string }> };
 }
 
 export interface PaymentItem {

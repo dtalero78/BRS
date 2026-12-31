@@ -47,4 +47,13 @@ const SHARED_WORKSPACE = process.env.BRAND_SHARED_WORKSPACE === 'true';
  */
 const REQUIRE_PAID_EVALUATION = process.env.BRAND_REQUIRE_PAID_EVALUATION !== 'false';
 
-module.exports = { BRAND_NAME, HAS_MARKETING_SITE, SHARED_WORKSPACE, REQUIRE_PAID_EVALUATION };
+/**
+ * Presentación de PowerPoint del informe.
+ *
+ * Se vende aparte, así que por defecto existe donde hay cobro. Un licenciatario
+ * no paga por Wompi: ahí queda apagada hasta que se acuerde con él, y
+ * `BRAND_PRESENTATION=true` se la prende sin costo por descarga.
+ */
+const PRESENTATION_ENABLED = REQUIRE_PAID_EVALUATION || process.env.BRAND_PRESENTATION === 'true';
+
+module.exports = { BRAND_NAME, HAS_MARKETING_SITE, SHARED_WORKSPACE, REQUIRE_PAID_EVALUATION, PRESENTATION_ENABLED };

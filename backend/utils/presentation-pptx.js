@@ -15,7 +15,7 @@
  */
 const PptxGenJS = require('pptxgenjs');
 const templates = require('./report-templates');
-const { RISK_COLORS, RISK_ORDER, RISK_LABELS, SOFI_ORDER, SOFI_COLORS, SOFI_LABELS } = require('./pdf-charts');
+const { RISK_COLORS, RISK_ORDER, RISK_LABELS, SOFI_ORDER, SOFI_COLORS, SOFI_LABELS, COPING_ORDER, COPING_COLORS } = require('./pdf-charts');
 const { sumCounts, summarizeSofi } = require('./report-data-aggregator');
 const { BRAND_NAME } = require('../config/brand');
 
@@ -27,16 +27,18 @@ const CONTENT_Y = 1.65;
 const CONTENT_H = 5.1;
 const FONT = 'Calibri';
 
+// Misma familia visual que el informe PDF (utils/pdf-theme.js): la empresa
+// recibe los dos documentos juntos.
 const C = {
-  navy: '1E3A8A',
-  blue: '1E40AF',
+  navy: '004A68',
+  blue: '00668E',
   ink: '0F172A',
   text: '334155',
   muted: '64748B',
   line: 'E2E8F0',
   soft: 'F1F5F9',
   white: 'FFFFFF',
-  teal: '0F766E',
+  teal: '03978F',
 };
 
 const hex = (color) => String(color || '').replace('#', '').toUpperCase();
@@ -51,11 +53,13 @@ const COMPANY_FACTOR_LABELS = {
   general: 'General (intralaboral + extralaboral)',
 };
 
-const COPING_ORDER = ['muy_bajo', 'bajo', 'medio', 'alto', 'muy_alto'];
 const COPING_CATEGORY_LABELS = { problem_focused_total: 'Centrado en el problema', emotion_focused_total: 'Centrado en la emoción', avoidant_total: 'Evitativo' };
 const COPING_LABELS = { muy_bajo: 'Muy bajo', bajo: 'Bajo', medio: 'Medio', alto: 'Alto', muy_alto: 'Muy alto' };
 // Escala neutra: en el COPE un nivel alto no es "riesgo".
-const COPING_HEX = ['CBD5E1', '99F6E4', '5EEAD4', '14B8A6', '0F766E'];
+const COPING_HEX = COPING_ORDER.map(k => hex(COPING_COLORS[k]));
+
+// Tortas demográficas: sin los colores de riesgo, que aquí no significan nada.
+const DEMOGRAPHIC_HEX = ['00668E', '03978F', '6D5BA6', '4A5568', '8A4F7D', '64748B'];
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
@@ -260,7 +264,7 @@ function contentSlide(pptx, title, subtitle, notes) {
 
 function sectionSlide(pptx, kicker, title, notes) {
   const slide = pptx.addSlide({ masterName: 'SECTION' });
-  slide.addText(kicker, { x: MX, y: 2.45, w: W - MX * 2, h: 0.45, fontFace: FONT, fontSize: 14, color: 'BFDBFE', charSpacing: 3, bold: true, margin: 0 });
+  slide.addText(kicker, { x: MX, y: 2.45, w: W - MX * 2, h: 0.45, fontFace: FONT, fontSize: 14, color: 'B9DCE8', charSpacing: 3, bold: true, margin: 0 });
   slide.addText(title, { x: MX, y: 3.3, w: W - MX * 2, h: 1.2, fontFace: FONT, fontSize: 40, bold: true, color: C.white, valign: 'top', margin: 0 });
   if (notes) slide.addNotes(notes);
   return slide;
@@ -374,8 +378,8 @@ function doughnutChart(slide, pptx, entries, box, colors) {
     showPercent: true,
     showValue: false,
     showLeaderLines: false,
-    dataLabelFontSize: 11,
-    dataLabelColor: C.ink,
+    dataLabelFontSize: 12,
+    dataLabelColor: C.white,
     dataLabelFormatCode: '0%',
     dataBorder: { pt: 1, color: C.white },
   });
@@ -389,8 +393,25 @@ function chartTitle(slide, text, { x, y, w }) {
 // Diapositivas
 // ------------------------------------------------------------
 
+/**
+ * Lo que dice la portada. La comparte la vista previa previa al pago
+ * (routes/payments.js), para que lo que se ve antes de comprar sea lo mismo que
+ * sale en el archivo.
+ */
+function coverContent({ evaluation, evaluator, texts }) {
+  const now = new Date();
+  const city = String((texts && texts.ciudad) || templates.DEFAULT_REPORT_CITY).trim();
+  return {
+    companyName: evaluation.company_name || '',
+    evaluationName: evaluation.name || '',
+    author: [evaluator.fullName, evaluator.title, evaluator.license ? `T.P. No. ${evaluator.license}` : null].filter(Boolean),
+    dateLine: `${city} · ${MESES[now.getMonth()]} de ${now.getFullYear()}`,
+  };
+}
+
 function coverSlide(pptx, payload) {
-  const { evaluation, evaluator, texts } = payload;
+  const { evaluation, evaluator } = payload;
+  const cover = coverContent(payload);
   const slide = pptx.addSlide();
   slide.background = { color: C.white };
   slide.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 4.6, h: H, fill: { color: C.navy }, line: { color: C.navy, width: 0 } });
@@ -398,8 +419,8 @@ function coverSlide(pptx, payload) {
   RISK_HEX.forEach((color, i) => {
     slide.addShape(pptx.ShapeType.rect, { x: 0.6 + i * 0.5, y: 6.3, w: 0.42, h: 0.1, fill: { color }, line: { color, width: 0 } });
   });
-  slide.addText('BATERÍA DE RIESGO PSICOSOCIAL', { x: 0.6, y: 0.7, w: 3.6, h: 0.8, fontFace: FONT, fontSize: 13, bold: true, color: 'BFDBFE', charSpacing: 3, margin: 0, valign: 'top' });
-  slide.addText('Ministerio de la Protección Social\nResolución 2646 de 2008 · Resolución 2764 de 2022', { x: 0.6, y: 5.3, w: 3.7, h: 0.8, fontFace: FONT, fontSize: 11, color: 'DBEAFE', margin: 0, valign: 'bottom' });
+  slide.addText('BATERÍA DE RIESGO PSICOSOCIAL', { x: 0.6, y: 0.7, w: 3.6, h: 0.8, fontFace: FONT, fontSize: 13, bold: true, color: 'B9DCE8', charSpacing: 3, margin: 0, valign: 'top' });
+  slide.addText('Ministerio de la Protección Social\nResolución 2646 de 2008 · Resolución 2764 de 2022', { x: 0.6, y: 5.3, w: 3.7, h: 0.8, fontFace: FONT, fontSize: 11, color: 'D9ECF3', margin: 0, valign: 'bottom' });
 
   const logoSize = imageSize(evaluator && evaluator.logoImage);
   let top = 1.0;
@@ -413,11 +434,8 @@ function coverSlide(pptx, payload) {
   slide.addText(evaluation.company_name || '', { x: 5.3, y: top + 2.15, w: 7.4, h: 0.6, fontFace: FONT, fontSize: 22, bold: true, color: C.blue, margin: 0, fit: 'shrink' });
   if (evaluation.name) slide.addText(evaluation.name, { x: 5.3, y: top + 2.75, w: 7.4, h: 0.4, fontFace: FONT, fontSize: 14, color: C.muted, margin: 0, fit: 'shrink' });
 
-  const now = new Date();
-  const city = String((texts && texts.ciudad) || templates.DEFAULT_REPORT_CITY).trim();
-  const who = [evaluator.fullName, evaluator.title, evaluator.license ? `T.P. No. ${evaluator.license}` : null].filter(Boolean).join('\n');
-  slide.addText(who, { x: 5.3, y: 5.55, w: 7.4, h: 0.95, fontFace: FONT, fontSize: 12, color: C.text, margin: 0, valign: 'bottom' });
-  slide.addText(`${city} · ${MESES[now.getMonth()]} de ${now.getFullYear()}`, { x: 5.3, y: 6.55, w: 7.4, h: 0.35, fontFace: FONT, fontSize: 12, color: C.muted, margin: 0 });
+  slide.addText(cover.author.join('\n'), { x: 5.3, y: 5.55, w: 7.4, h: 0.95, fontFace: FONT, fontSize: 12, color: C.text, margin: 0, valign: 'bottom' });
+  slide.addText(cover.dateLine, { x: 5.3, y: 6.55, w: 7.4, h: 0.35, fontFace: FONT, fontSize: 12, color: C.muted, margin: 0 });
   slide.addNotes(`Presentación de resultados de ${evaluation.company_name}. Antes de empezar, recuerde al auditorio que los resultados son grupales: no se muestra ni se comenta el resultado de ninguna persona.`);
 }
 
@@ -450,7 +468,8 @@ function whySlide(pptx, payload) {
     slide.addText(c.t, { x: x + 0.3, y: CONTENT_Y + 0.2, w: w - 0.5, h: 0.5, fontFace: FONT, fontSize: 18, bold: true, color: C.ink, margin: 0 });
     slide.addText(c.d, { x: x + 0.3, y: CONTENT_Y + 0.8, w: w - 0.5, h: 1.8, fontFace: FONT, fontSize: 13, color: C.text, valign: 'top', margin: 0, fit: 'shrink' });
   });
-  const objetivo = String((payload.texts && payload.texts.objetivoGeneral) || '').trim();
+  // "S.A.S." al final de la frase deja dos puntos seguidos.
+  const objetivo = String((payload.texts && payload.texts.objetivoGeneral) || '').trim().replace(/([^.])\.\.$/, '$1.');
   if (objetivo) {
     slide.addText('OBJETIVO', { x: MX, y: CONTENT_Y + 3.15, w: 3, h: 0.3, fontFace: FONT, fontSize: 11, bold: true, color: C.blue, charSpacing: 2, margin: 0 });
     slide.addText(truncate(objetivo, 420), { x: MX, y: CONTENT_Y + 3.5, w: W - MX * 2, h: 1.3, fontFace: FONT, fontSize: 18, color: C.ink, valign: 'top', margin: 0, fit: 'shrink' });
@@ -517,7 +536,7 @@ function demographicSlides(pptx, payload) {
     { title: 'Tipo de cargo', entries: distEntries(d.tipoCargo, { topN: 8 }), kind: 'bar' },
     { title: 'Tipo de contrato', entries: distEntries(d.tipoContrato, { topN: 8 }), kind: 'bar' },
   ].filter(c => c.entries.length > 0);
-  const palette = templates.DEMOGRAPHIC_COLORS.map(hex);
+  const palette = DEMOGRAPHIC_HEX;
   chunk(charts, 2).forEach((pair, idx) => {
     const slide = contentSlide(pptx, 'Perfil de la población', idx === 0 ? 'Quiénes respondieron la batería' : 'Condiciones de vinculación y formación',
       'No se detenga en cada barra: nombre el rasgo predominante de la población y por qué importa al leer el riesgo (por ejemplo, antigüedad baja o predominio de un tipo de cargo). Las personas sin ficha no aparecen en estas gráficas.');
@@ -867,10 +886,10 @@ function conclusionsSlide(pptx, payload, head) {
 function closingSlide(pptx, payload) {
   const { evaluator } = payload;
   const slide = pptx.addSlide({ masterName: 'SECTION' });
-  slide.addText('GRACIAS', { x: MX, y: 2.45, w: W - MX * 2, h: 0.45, fontFace: FONT, fontSize: 14, color: 'BFDBFE', charSpacing: 3, bold: true, margin: 0 });
+  slide.addText('GRACIAS', { x: MX, y: 2.45, w: W - MX * 2, h: 0.45, fontFace: FONT, fontSize: 14, color: 'B9DCE8', charSpacing: 3, bold: true, margin: 0 });
   slide.addText('¿Preguntas?', { x: MX, y: 3.3, w: W - MX * 2, h: 1.0, fontFace: FONT, fontSize: 40, bold: true, color: C.white, valign: 'top', margin: 0 });
   slide.addText([evaluator.fullName, evaluator.title, evaluator.license ? `T.P. No. ${evaluator.license}` : null, evaluator.email].filter(Boolean).join('\n'),
-    { x: MX, y: 4.7, w: W - MX * 2, h: 1.4, fontFace: FONT, fontSize: 14, color: 'DBEAFE', valign: 'top', margin: 0 });
+    { x: MX, y: 4.7, w: W - MX * 2, h: 1.4, fontFace: FONT, fontSize: 14, color: 'D9ECF3', valign: 'top', margin: 0 });
   slide.addNotes('Antes de cerrar, acuerde con la empresa el responsable del plan de acción y la fecha de la primera revisión de avance.');
 }
 
@@ -956,6 +975,7 @@ function buildOrganizationalPresentation(rawPayload) {
 }
 
 module.exports = {
+  coverContent,
   buildOrganizationalPresentation,
   buildHeadline,
   rankInterventionPlan,

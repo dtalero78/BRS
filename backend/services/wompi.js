@@ -12,7 +12,9 @@
  *      - la verificacion post-redirect: el frontend manda el id y el backend
  *        consulta la transaccion DIRECTAMENTE a Wompi (nunca confia en lo que
  *        trae el navegador).
- *   4. APROBADA → las pruebas de la orden quedan con `paid_at` (liberadas).
+ *   4. APROBADA → las pruebas de la orden quedan con `paid_at` (liberadas). La
+ *      orden de una presentacion (`kind = 'presentation'`) no tiene pruebas: la
+ *      libera la orden aprobada misma (ver `utils/report-access.js`).
  *
  * Todo es idempotente: el webhook reintenta hasta 3 veces y el evaluador puede
  * recargar la pagina de resultado cuantas veces quiera.
@@ -24,6 +26,7 @@
  *   BRS_TEST_PRICE_COP       precio por prueba en pesos (entero)
  *   BRS_TEST_PRICE_BULK_COP  precio por prueba en ordenes grandes (opcional)
  *   BRS_TEST_BULK_MIN_QTY    desde cuantas pruebas aplica ese precio (def. 250)
+ *   BRS_PRESENTATION_PRICE_COP  precio de la presentacion de PowerPoint (def. 45000)
  *   BRS_PUBLIC_URL          base de la redirect-url (fallback: host del request)
  */
 const crypto = require('crypto');
@@ -56,6 +59,12 @@ function apiBase(key = publicKey()) {
 function envInt(name) {
   const n = parseInt(process.env[name] || '0', 10);
   return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+// La presentacion de PowerPoint del informe se vende aparte, a precio fijo.
+const DEFAULT_PRESENTATION_PRICE_COP = 45000;
+function presentationPriceCop() {
+  return envInt('BRS_PRESENTATION_PRICE_COP') || DEFAULT_PRESENTATION_PRICE_COP;
 }
 
 // Desde cuantas pruebas aplicaba el precio por volumen en el esquema viejo de
@@ -404,6 +413,7 @@ module.exports = {
   isSandbox,
   apiBase,
   getPricing,
+  presentationPriceCop,
   unitPriceForQuantity,
   normalizeTiers,
   isConfigured,
